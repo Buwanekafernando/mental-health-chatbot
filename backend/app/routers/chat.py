@@ -7,7 +7,7 @@ from collections import Counter
 from app.services.emotion_service import detect_emotion
 from app.services.crisis_service import detect_crisis
 from app.services.jwt_dependency import get_current_user
-from app.database import chat_collection
+from app.database import get_collection
 from app.services.gemini_service import generate_supportive_reply
 from app.services.memory_service import get_recent_conversation
 from app.services.emotion_fusion_service import fuse_emotions
@@ -15,6 +15,10 @@ from app.services.face_emotion_service import get_recent_face_emotion
 
 
 router = APIRouter()
+
+
+def chat_collection():
+    return get_collection("chat_history")
 
 
 
@@ -46,7 +50,7 @@ def analyze_message(
             "If you're in immediate danger, please contact local emergency services."
         )
 
-        chat_collection.insert_one({
+        chat_collection().insert_one({
             "user_id": user_id,
             "message": data.message,
             "emotion": "crisis",
@@ -77,7 +81,7 @@ def analyze_message(
         context=context
     )
 
-    chat_collection.insert_one({
+    chat_collection().insert_one({
         "user_id": user_id,
         "message": data.message,
         "text_emotion": text_emotion,
@@ -101,7 +105,7 @@ def analyze_message(
 def get_chat_history(
     user_email: str = Depends(get_current_user)
 ):
-    chats = chat_collection.find(
+    chats = chat_collection().find(
         {"user_id": user_email}
     ).sort("timestamp", 1)
 
@@ -128,7 +132,7 @@ def weekly_sentiment_summary(
 ):
     one_week_ago = datetime.utcnow() - timedelta(days=7)
 
-    chats = chat_collection.find({
+    chats = chat_collection().find({
         "user_id": user_email,
         "timestamp": {"$gte": one_week_ago}
     })

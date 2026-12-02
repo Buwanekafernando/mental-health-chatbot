@@ -4,7 +4,13 @@ __pycache__/
 
 # Environment variables (SECRETS)
 .env
-.env.example
+*.env.local
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+*.log
 
 # Python files
 *.pyc

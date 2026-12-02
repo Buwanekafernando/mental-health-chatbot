@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
-from app.database import face_emotion_collection
+from app.database import get_collection
 
 def get_recent_face_emotion(user_id: str, minutes: int = 2):
     since_time = datetime.utcnow() - timedelta(minutes=minutes)
 
-    record = face_emotion_collection.find_one(
+    record = get_collection("face_emotions").find_one(
         {
             "user_id": user_id,
             "timestamp": {"$gte": since_time}

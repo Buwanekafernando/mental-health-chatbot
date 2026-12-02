@@ -9,6 +9,8 @@ export const AuthProvider = ({ children }) => {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        const handleExpired = () => setUser(null);
+        window.addEventListener("auth:expired", handleExpired);
         const token = localStorage.getItem("token");
         if (token) {
             try {
@@ -25,6 +27,7 @@ export const AuthProvider = ({ children }) => {
             }
         }
         setLoading(false);
+        return () => window.removeEventListener("auth:expired", handleExpired);
     }, []);
 
     const login = async (email, password) => {
@@ -42,10 +45,9 @@ export const AuthProvider = ({ children }) => {
 
             return { success: true };
         } catch (error) {
-            console.error("Login failed:", error);
             return {
                 success: false,
-                message: error.response?.data?.detail || "Login failed"
+                message: error.response?.data?.detail || "Could not connect. Check your connection and try again."
             };
         }
     };
@@ -58,10 +60,9 @@ export const AuthProvider = ({ children }) => {
             });
             return { success: true };
         } catch (error) {
-            console.error("Registration failed:", error);
             return {
                 success: false,
-                message: error.response?.data?.detail || "Registration failed"
+                message: error.response?.data?.detail || "Could not connect. Check your connection and try again."
             };
         }
     };

@@ -2,10 +2,14 @@ from fastapi import APIRouter, Depends
 from datetime import datetime, timedelta
 from collections import Counter, defaultdict
 
-from app.database import chat_collection
+from app.database import get_collection
 from app.services.jwt_dependency import get_current_user
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
+
+
+def chat_collection():
+    return get_collection("chat_history")
 
 
 @router.get("/multimodal-trends")
@@ -15,7 +19,7 @@ def multimodal_emotion_trends(
 ):
     start_date = datetime.utcnow() - timedelta(weeks=weeks)
 
-    chats = chat_collection.find({
+    chats = chat_collection().find({
         "user_id": user_email,
         "timestamp": {"$gte": start_date}
     }).sort("timestamp", 1) # Sort by timestamp to ensure chronological weeks
@@ -44,7 +48,7 @@ def multimodal_emotion_trends(
 
 @router.get("/emotion-agreement")
 def emotion_agreement(user_email: str = Depends(get_current_user)):
-    chats = chat_collection.find({"user_id": user_email})
+    chats = chat_collection().find({"user_id": user_email})
 
     total = 0
     agree = 0

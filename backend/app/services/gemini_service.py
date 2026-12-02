@@ -1,15 +1,16 @@
-import os
-import google.generativeai as genai
-from dotenv import load_dotenv
+from app.config import get_settings
 
-load_dotenv()
 
-api_key = os.getenv("GEMINI_API_KEY")
-if api_key:
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel("gemini-1.5-flash")
-else:
-    model = None
+def _get_model():
+    api_key = get_settings().gemini_api_key
+    if not api_key:
+        return None
+    try:
+        import google.generativeai as genai
+    except ImportError:
+        return None
+    genai.configure(api_key=api_key.get_secret_value())
+    return genai.GenerativeModel("gemini-1.5-flash")
 
 def generate_supportive_reply(
     message: str,
@@ -18,6 +19,7 @@ def generate_supportive_reply(
 ) -> str:
     """Generate a supportive reply using Gemini API with conversation context."""
     
+    model = _get_model()
     if not model:
         return "I'm here with you. Please tell me more about how you're feeling."
     
@@ -38,6 +40,5 @@ Respond kindly, empathetically, and supportively to help the user feel heard and
     try:
         response = model.generate_content(prompt)
         return response.text.strip()
-    except Exception as e:
-        print(f"Gemini API Error: {e}")
+    except Exception:
         return "I'm here with you. Please tell me more about how you're feeling."

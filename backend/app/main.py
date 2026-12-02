@@ -1,20 +1,39 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import logging
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from app.routers import chat
 from app.routers import auth
 from app.routers import face_emotion
 from app.routers import analytics
+from app.config import get_settings
+from app.database import connect_database, close_database, database_is_connected
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    try:
+        connect_database(settings)
+    except RuntimeError:
+        logger.exception("Application database initialization failed")
+        raise
+    yield
+    close_database()
 
 app = FastAPI(
     title="AI Mental Health Chat Companion",
     description="Non-clinical emotional support chatbot",
-    version="1.0"
+    version="1.0",
+    lifespan=lifespan,
 )
-
-from fastapi.middleware.cors import CORSMiddleware
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=get_settings().allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -28,3 +47,10 @@ app.include_router(analytics.router)
 @app.get("/")
 def root():
     return {"status": "Backend is running"}
+
+
+@app.get("/api/health")
+def health_check():
+    if not database_is_connected():
+        raise HTTPException(status_code=503, detail={"status": "not_ready", "database": "disconnected"})
+    return {"status": "healthy", "database": "connected"}

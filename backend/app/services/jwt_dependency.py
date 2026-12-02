@@ -1,19 +1,19 @@
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
-import os
-from dotenv import load_dotenv
+from app.config import get_settings
 
-load_dotenv()
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
-
-SECRET_KEY = os.getenv("SECRET_KEY")
-ALGORITHM = os.getenv("ALGORITHM")
-
-def get_current_user(token: str = Depends(oauth2_scheme)):
+def get_current_user(token: str | None = Depends(oauth2_scheme)):
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload["sub"]
-    except JWTError:
+        if not token:
+            raise JWTError("Missing token")
+        settings = get_settings()
+        payload = jwt.decode(token, settings.secret_key.get_secret_value(), algorithms=[settings.algorithm])
+        subject = payload.get("sub")
+        if not isinstance(subject, str) or not subject:
+            raise JWTError("Invalid subject")
+        return subject
+    except (JWTError, RuntimeError):
         raise HTTPException(status_code=401, detail="Invalid token")
