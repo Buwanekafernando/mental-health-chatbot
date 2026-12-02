@@ -49,8 +49,8 @@ describe('FocusMind application routes', () => {
     const post = vi.spyOn(api, 'post');
     openRoute('/focus');
 
-    expect(screen.getByText(/camera is disabled until an active study session and camera consent/i)).toBeInTheDocument();
-    expect(screen.getByText(/no timer or session is running/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Session' })).toBeInTheDocument();
+    expect(screen.getByText(/camera is off. start a session first/i)).toBeInTheDocument();
     expect(getUserMedia).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });

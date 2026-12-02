@@ -42,19 +42,7 @@ export const Dashboard = () => {
 };
 
 export const FocusWorkspace = () => (
-    <div className="page-stack">
-        <PageHeading title="Focus Workspace" description="The workspace for future study sessions and optional camera monitoring." />
-        <section className="content-card">
-            <h2>Study session setup</h2>
-            <p>Session configuration and focus controls are planned. No timer or session is running.</p>
-            <span className="availability-label">Not implemented yet</span>
-        </section>
-        <CameraEmotion />
-        <section className="summary-grid">
-            <SummaryCard title="Focus timer" description="Timer controls will be added in a later phase." />
-            <SummaryCard title="Drowsiness alerts" description="Drowsiness detection and alerts are planned, not active." />
-        </section>
-    </div>
+    <CameraEmotion />
 );
 
 export const TaskManager = () => (

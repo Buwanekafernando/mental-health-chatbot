@@ -37,6 +37,33 @@
 .support-resources p + p { margin-top: 9px; }
 .camera-status { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; }
 .camera-preview { width: min(300px, 40%); aspect-ratio: 4 / 3; border-radius: 10px; background: #162b25; object-fit: cover; }
+.session-controls, .monitoring-header, .control-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.session-controls p { color: #687672; }
+.session-state { display: inline-block; padding: 5px 10px; border-radius: 999px; background: #edf4f1; color: #285f4e; text-transform: capitalize; font-weight: 700; }
+.control-actions { flex-wrap: wrap; justify-content: flex-end; }
+.camera-consent label { display: flex; align-items: flex-start; gap: 9px; margin: 14px 0; color: #28443b; font-weight: 650; }
+.camera-consent input { margin-top: 4px; }
+.camera-consent p, .privacy-note { color: #687672; line-height: 1.6; }
+.monitoring-panel { display: grid; gap: 18px; }
+.monitoring-header h2 { margin: 0 0 8px; color: #28443b; }
+.monitoring-indicator { display: inline-flex; align-items: center; gap: 7px; font-size: .9rem; }
+.monitoring-indicator.active { color: #246c4d; }
+.monitoring-indicator.inactive { color: #687672; }
+.monitoring-notice { padding: 12px; border-radius: 8px; background: #fff5e7; color: #714f1b; }
+.monitoring-notice button { margin-left: 10px; }
+.camera-stage { position: relative; width: min(560px, 100%); aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: #162b25; }
+.camera-stage .camera-preview { display: block; width: 100%; height: 100%; max-width: none; border-radius: 0; object-fit: cover; }
+.mirrored { transform: scaleX(-1); }
+.face-box { position: absolute; border: 2px solid #6df0b7; border-radius: 8px; pointer-events: none; }
+.monitoring-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; margin: 0; }
+.monitoring-stats > div { padding: 12px; border-radius: 9px; background: #f4f8f6; }
+.monitoring-stats dt { color: #687672; font-size: .82rem; }
+.monitoring-stats dd { margin: 5px 0 0; color: #28443b; font-weight: 700; text-transform: capitalize; }
+.expression-probabilities h3 { color: #28443b; font-size: 1rem; }
+.probability-row { display: grid; grid-template-columns: 90px 1fr 48px; align-items: center; gap: 10px; margin: 7px 0; color: #53625e; font-size: .88rem; }
+.probability-row progress { width: 100%; accent-color: #34745f; }
+.expression-distribution { display: flex; flex-wrap: wrap; gap: 10px 22px; color: #28443b; }
+.session-summary { display: grid; gap: 16px; }
 .login-container { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #edf3f0; }
 .login-card { width: min(440px, 100%); padding: 34px; border: 1px solid #e0e9e4; border-radius: 16px; background: #fff; box-shadow: 0 16px 48px #1f493614; }
 .login-card h1 { margin: 0 0 8px; color: #21473c; }
@@ -65,3 +92,4 @@
   .camera-status { display: grid; }
   .camera-preview { width: 100%; }
 }
+@media (max-width: 560px) { .session-controls, .monitoring-header { align-items: flex-start; flex-direction: column; } .control-actions { justify-content: flex-start; } }

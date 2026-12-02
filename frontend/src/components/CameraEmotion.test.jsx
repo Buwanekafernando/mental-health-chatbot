@@ -1,56 +1,68 @@
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CameraEmotion from './CameraEmotion';
+import { AuthProvider } from '../context/AuthContext';
 
-const { loadDetector, loadExpressions } = vi.hoisted(() => ({
+const { loadDetector, loadExpressions, detectAllFaces } = vi.hoisted(() => ({
   loadDetector: vi.fn().mockResolvedValue(undefined),
   loadExpressions: vi.fn().mockResolvedValue(undefined),
+  detectAllFaces: vi.fn(),
 }));
 
 vi.mock('face-api.js', () => ({
   nets: {
-    tinyFaceDetector: { loadFromUri: loadDetector },
-    faceExpressionNet: { loadFromUri: loadExpressions },
+    tinyFaceDetector: { isLoaded: true, loadFromUri: loadDetector },
+    faceExpressionNet: { isLoaded: true, loadFromUri: loadExpressions },
+    faceLandmark68Net: { isLoaded: false, loadFromUri: vi.fn() },
   },
   TinyFaceDetectorOptions: vi.fn(),
-  detectSingleFace: vi.fn(),
+  detectAllFaces,
 }));
 
-describe('CameraEmotion privacy gate', () => {
+const renderFocus = () => render(<AuthProvider><CameraEmotion /></AuthProvider>);
+
+describe('Focus workspace monitoring privacy lifecycle', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     vi.clearAllMocks();
+    localStorage.clear();
   });
 
-  it('does not request camera permission by default', () => {
+  it('does not request camera permission before an active session and explicit consent', () => {
     const getUserMedia = vi.fn();
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
-    render(<CameraEmotion />);
+    renderFocus();
     expect(getUserMedia).not.toHaveBeenCalled();
     expect(loadDetector).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Session' }));
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(screen.getByText(/camera-free session/i)).toBeInTheDocument();
   });
 
-  it('stops the stream and detection timer when the opted-in monitor unmounts', async () => {
+  it('requests video only after consent and stops the camera stream on unmount', async () => {
     const stop = vi.fn();
-    const stream = { getTracks: () => [{ stop }] };
+    const track = { stop, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const stream = { active: true, getTracks: () => [track] };
     const getUserMedia = vi.fn().mockResolvedValue(stream);
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
-    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
-      configurable: true,
-      get() { return this._testStream; },
-      set(value) { this._testStream = value; },
-    });
-
-    const intervalSpy = vi.spyOn(window, 'setInterval');
-    const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
-    const { unmount } = render(<CameraEmotion sessionActive cameraConsent />);
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { unmount } = renderFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Session' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
-    const detectionIntervalIndex = intervalSpy.mock.calls.findIndex(([, delay]) => delay === 3000);
-    const detectionInterval = intervalSpy.mock.results[detectionIntervalIndex]?.value;
-    expect(detectionInterval).toBeDefined();
+    expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({ audio: false, video: expect.any(Object) }));
     unmount();
     expect(stop).toHaveBeenCalledOnce();
-    expect(clearIntervalSpy).toHaveBeenCalledWith(detectionInterval);
+  });
+
+  it('handles denied camera permission with an option to continue without monitoring', async () => {
+    const getUserMedia = vi.fn().mockRejectedValue(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    renderFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Session' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
+    expect(await screen.findByText(/camera permission was denied/i)).toBeInTheDocument();
+    expect(screen.getByText(/camera-free session/i)).toBeInTheDocument();
   });
 });

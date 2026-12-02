@@ -66,6 +66,7 @@ export const AuthProvider = ({ children }) => {
     };
 
     const logout = () => {
+        window.dispatchEvent(new Event("auth:logout"));
         localStorage.removeItem("token");
         setUser(null);
     };
