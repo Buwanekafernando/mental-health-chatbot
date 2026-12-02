@@ -3,10 +3,8 @@ import logging
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import chat
 from app.routers import auth
 from app.routers import face_emotion
-from app.routers import analytics
 from app.config import get_settings
 from app.database import connect_database, close_database, database_is_connected
 
@@ -27,9 +25,9 @@ async def lifespan(app: FastAPI):
         close_database()
 
 app = FastAPI(
-    title="AI Mental Health Chat Companion",
-    description="Non-clinical emotional support chatbot",
-    version="1.0",
+    title="FocusMind",
+    description="Student study productivity and well-being platform",
+    version="2.0",
     lifespan=lifespan,
 )
 
@@ -41,10 +39,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(chat.router, prefix="/api/chat")
 app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(face_emotion.router)
-app.include_router(analytics.router)
 
 @app.get("/")
 def root():

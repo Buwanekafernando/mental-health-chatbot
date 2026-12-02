@@ -9,13 +9,12 @@ from app.config import Settings
 
 client: Optional[MongoClient] = None
 db = None
-chat_collection = None
 face_emotion_collection = None
 users_collection = None
 
 
 def connect_database(settings: Settings) -> None:
-    global client, db, chat_collection, face_emotion_collection, users_collection
+    global client, db, face_emotion_collection, users_collection
     if client is not None:
         return
     try:
@@ -34,15 +33,14 @@ def connect_database(settings: Settings) -> None:
         raise RuntimeError("Unable to connect to MongoDB. Check database availability and MONGODB_URL.") from None
     client = candidate
     db = candidate[settings.database_name]
-    chat_collection = db["chat_history"]
     face_emotion_collection = db["face_emotions"]
     users_collection = db["users"]
 
 
 def close_database() -> None:
-    global client, db, chat_collection, face_emotion_collection, users_collection
+    global client, db, face_emotion_collection, users_collection
     active_client = client
-    client = db = chat_collection = face_emotion_collection = users_collection = None
+    client = db = face_emotion_collection = users_collection = None
     if active_client is not None:
         active_client.close()
 
@@ -69,7 +67,7 @@ def get_collection(name: str):
 
 def __getattr__(name: str):
     """Keep legacy collection imports working while lifecycle owns initialization."""
-    if name in {"chat_collection", "face_emotion_collection", "users_collection"}:
+    if name in {"face_emotion_collection", "users_collection"}:
         if db is None:
             raise RuntimeError("Database is not initialized")
         return db[name]

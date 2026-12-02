@@ -21,7 +21,6 @@ class Settings(BaseModel):
     algorithm: str = Field(default="HS256", validation_alias="ALGORITHM")
     access_token_expire_minutes: int = Field(default=60, validation_alias="ACCESS_TOKEN_EXPIRE_MINUTES")
     allowed_origins: List[str] = Field(default_factory=lambda: ["http://localhost:5173"], validation_alias="ALLOWED_ORIGINS")
-    gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
 
     @field_validator("mongodb_url")
     @classmethod
@@ -98,7 +97,6 @@ def get_settings() -> Settings:
         "ALGORITHM": os.getenv("ALGORITHM", "HS256"),
         "ACCESS_TOKEN_EXPIRE_MINUTES": os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"),
         "ALLOWED_ORIGINS": os.getenv("ALLOWED_ORIGINS", "http://localhost:5173"),
-        "GEMINI_API_KEY": os.getenv("GEMINI_API_KEY") or None,
     }
     try:
         return Settings.model_validate(values)

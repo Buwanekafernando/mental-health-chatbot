@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from app import database
 from app import main
-from app.routers import auth
+from app.routers import auth, face_emotion
 from app.main import app
 
 
@@ -32,5 +32,14 @@ def client(monkeypatch):
 
     fake_users = FakeUsers()
     monkeypatch.setattr(auth, "get_collection", lambda name: fake_users if name == "users" else None)
+    class FakeObservations:
+        records = []
+
+        def insert_one(self, record):
+            self.records.append(record)
+
+    observations = FakeObservations()
+    observations.records = []
+    monkeypatch.setattr(face_emotion, "get_collection", lambda name: observations)
     with TestClient(app) as test_client:
         yield test_client

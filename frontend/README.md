@@ -1,71 +1,28 @@
-# AI Mental Health Chatbot
+# FocusMind Frontend
 
-This project consists of a FastAPI backend and a React + Vite frontend.
+React + Vite frontend for the FocusMind student productivity and well-being application.
 
-## Prerequisites
+Run from this directory:
 
-- [Node.js](https://nodejs.org/) (v16 or higher)
-- [Python](https://www.python.org/) (v3.8 or higher)
+```powershell
+npm ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm run dev
+```
 
-## Getting Started
+`VITE_API_URL` configures the FastAPI base URL and defaults to `http://localhost:8000`. It must not contain secrets.
 
-### 1. Backend Setup
+The protected application routes are Dashboard, Focus Workspace, Task Manager, Study Planner, Study Analytics, Session History, Well-being Center, and Settings. Most pages are honest empty-state foundations; only the static, category-filtered Well-being Center is functional beyond authentication/navigation.
 
-The backend is built with FastAPI and handles the chatbot logic, authentication, and analysis.
+Camera monitoring is not enabled by any current page. The reusable face-api.js component requires active-session and consent props and processes video locally. It does not submit facial expression observations to the backend.
 
-1.  Navigate to the `backend` directory:
-    ```bash
-    cd backend
-    ```
+Run frontend tests and checks:
 
-2.  Create and activate a virtual environment (optional but recommended):
-    ```bash
-    # Windows
-    python -m venv .venv
-    .venv\Scripts\activate
+```powershell
+npm test -- --reporter=dot
+npm run lint
+npm run build
+npm audit --audit-level=low
+```
 
-    # macOS/Linux
-    python3 -m venv .venv
-    source .venv/bin/activate
-    ```
-
-3.  Install the required dependencies:
-    ```bash
-    pip install -r requirements.txt
-    ```
-
-4.  Set up environment variables:
-    - Create a `.env` file in the `backend` directory (copy from `.env.example` if available).
-    - Add your API keys (e.g., Gemini API key, Secret keys).
-
-5.  Run the backend server:
-    ```bash
-    uvicorn app.main:app --reload
-    ```
-    The server will start at `http://127.0.0.1:8000`. API docs are available at `http://127.0.0.1:8000/docs`.
-
-### 2. Frontend Setup
-
-The frontend is a React application powered by Vite.
-
-1.  Navigate to the `frontend` directory:
-    ```bash
-    cd frontend
-    ```
-
-2.  Install dependencies:
-    ```bash
-    npm install
-    ```
-
-3.  Run the development server:
-    ```bash
-    npm run dev
-    ```
-    The application will be accessible at `http://localhost:5173`.
-
-## Features
-
-- **Chat Interface**: Interact with the AI mental health companion.
-- **Emotion Analysis**: Real-time face emotion detection.
-- **Analytics**: View mental health metrics and chat history.
+The backend and MongoDB live connection remain deferred; see the repository root README.

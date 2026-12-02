@@ -150,30 +150,31 @@ def test_token_rejects_invalid_token():
 
 
 def test_missing_token_is_rejected(client):
-    response = client.get("/api/chat/history")
+    response = client.post("/api/observations/face-expression", json={"emotion": "happy"})
     assert response.status_code == 401
 
 
-def test_history_uses_authenticated_identity_not_query_parameter(client, monkeypatch):
-    from app import database
-
-    class FakeChats:
-        query = None
-
-        def find(self, query):
-            self.query = query
-            class Cursor:
-                def sort(self, *args):
-                    return []
-            return Cursor()
-
-    chats = FakeChats()
-    from app.routers import chat
-    monkeypatch.setattr(chat, "get_collection", lambda name: chats if name == "chat_history" else None)
+def test_facial_observation_uses_authenticated_identity(client):
     token = create_access_token({"sub": "owner@example.com"})
-    response = client.get(
-        "/api/chat/history?user_id=victim@example.com",
+    response = client.post(
+        "/api/observations/face-expression",
+        json={"emotion": "happy", "user_id": "victim@example.com"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200
-    assert chats.query == {"user_id": "owner@example.com"}
+    from app.routers import face_emotion
+    records = face_emotion.get_collection("face_emotions").records
+    assert records[-1]["user_id"] == "owner@example.com"
+
+
+def test_retired_chat_and_chat_analytics_routes_are_not_registered(client):
+    assert client.post("/api/chat/analyze", json={"message": "hello"}).status_code == 404
+    assert client.get("/analytics/multimodal-trends").status_code == 404
+    assert client.get("/analytics/emotion-agreement").status_code == 404
+
+
+def test_backend_import_does_not_load_gemini_sdk():
+    import sys
+    import app.main
+
+    assert "google.generativeai" not in sys.modules

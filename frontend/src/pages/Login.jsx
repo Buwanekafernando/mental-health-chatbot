@@ -1,7 +1,7 @@
 import { useState, useContext } from "react";
 import AuthContext from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
-import "../styles/login.css"; // We'll need to make sure this style file exists or use inline styles for now
+import { APP_NAME, APP_DESCRIPTION, PROJECT_TITLE } from "../config/appConfig";
 
 const Login = () => {
     const { login, register } = useContext(AuthContext);
@@ -19,7 +19,7 @@ const Login = () => {
         if (isLogin) {
             const result = await login(email, password);
             if (result.success) {
-                navigate("/");
+                navigate("/dashboard");
             } else {
                 setError(result.message);
             }
@@ -37,8 +37,10 @@ const Login = () => {
     return (
         <div className="login-container">
             <div className="login-card">
+                <h1>{APP_NAME}</h1>
                 <h2>{isLogin ? "Welcome Back" : "Create Account"}</h2>
-                <p className="subtitle">AI-Powered Mental Health Companion</p>
+                <p className="eyebrow">{PROJECT_TITLE}</p>
+                <p className="subtitle">{APP_DESCRIPTION}</p>
 
                 <div className="tabs">
                     <button

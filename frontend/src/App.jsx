@@ -1,8 +1,18 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
-import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import ProtectedRoute from "./components/ProtectedRoute";
+import AppShell from "./components/AppShell";
+import WellbeingCenter from "./pages/WellbeingCenter";
+import {
+  Dashboard,
+  FocusWorkspace,
+  TaskManager,
+  StudyPlanner,
+  StudyAnalytics,
+  SessionHistory,
+  Settings,
+} from "./pages/WorkspacePages";
 import "./App.css";
 
 function App() {
@@ -12,15 +22,20 @@ function App() {
         <div className="App">
           <Routes>
             <Route path="/login" element={<Login />} />
-            <Route
-              path="/dashboard"
-              element={
-                <ProtectedRoute>
-                  <Dashboard />
-                </ProtectedRoute>
-              }
-            />
+            <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/focus" element={<FocusWorkspace />} />
+              <Route path="/tasks" element={<TaskManager />} />
+              <Route path="/planner" element={<StudyPlanner />} />
+              <Route path="/analytics" element={<StudyAnalytics />} />
+              <Route path="/sessions" element={<SessionHistory />} />
+              <Route path="/wellbeing" element={<WellbeingCenter />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/chat" element={<Navigate to="/wellbeing" replace />} />
+              <Route path="/chatbot" element={<Navigate to="/wellbeing" replace />} />
+            </Route>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </div>
       </Router>
