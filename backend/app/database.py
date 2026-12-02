@@ -18,12 +18,15 @@ def connect_database(settings: Settings) -> None:
     global client, db, chat_collection, face_emotion_collection, users_collection
     if client is not None:
         return
-    candidate = MongoClient(
-        settings.mongodb_url,
-        serverSelectionTimeoutMS=5000,
-        connectTimeoutMS=5000,
-        socketTimeoutMS=10000,
-    )
+    try:
+        candidate = MongoClient(
+            settings.mongodb_url,
+            serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=5000,
+            socketTimeoutMS=10000,
+        )
+    except Exception:
+        raise RuntimeError("Unable to initialize MongoDB client. Check MONGODB_URL format.") from None
     try:
         candidate.admin.command("ping")
     except Exception:
@@ -38,9 +41,10 @@ def connect_database(settings: Settings) -> None:
 
 def close_database() -> None:
     global client, db, chat_collection, face_emotion_collection, users_collection
-    if client is not None:
-        client.close()
+    active_client = client
     client = db = chat_collection = face_emotion_collection = users_collection = None
+    if active_client is not None:
+        active_client.close()
 
 
 def database_is_connected() -> bool:

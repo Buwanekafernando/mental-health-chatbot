@@ -5,28 +5,26 @@ import api from "../services/api";
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
-    const [user, setUser] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const [user, setUser] = useState(() => {
+        const token = localStorage.getItem("token");
+        if (!token) return null;
+        try {
+            const decoded = jwtDecode(token);
+            if (!decoded.sub || decoded.exp * 1000 < Date.now()) {
+                localStorage.removeItem("token");
+                return null;
+            }
+            return decoded.sub;
+        } catch {
+            localStorage.removeItem("token");
+            return null;
+        }
+    });
+    const [loading] = useState(false);
 
     useEffect(() => {
         const handleExpired = () => setUser(null);
         window.addEventListener("auth:expired", handleExpired);
-        const token = localStorage.getItem("token");
-        if (token) {
-            try {
-                const decoded = jwtDecode(token);
-                // Check if token is expired
-                if (decoded.exp * 1000 < Date.now()) {
-                    logout();
-                } else {
-                    setUser(decoded.sub); // 'sub' usually holds the username/email
-                }
-            } catch (error) {
-                console.error("Invalid token:", error);
-                logout();
-            }
-        }
-        setLoading(false);
         return () => window.removeEventListener("auth:expired", handleExpired);
     }, []);
 

@@ -21,8 +21,10 @@ async def lifespan(app: FastAPI):
     except RuntimeError:
         logger.exception("Application database initialization failed")
         raise
-    yield
-    close_database()
+    try:
+        yield
+    finally:
+        close_database()
 
 app = FastAPI(
     title="AI Mental Health Chat Companion",

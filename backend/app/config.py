@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 import os
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
@@ -67,8 +68,24 @@ class Settings(BaseModel):
         if "*" in value:
             raise ValueError("wildcard origins are not allowed when credentials are enabled")
         for origin in value:
-            if not origin.startswith(("http://", "https://")) or origin.endswith("/"):
-                raise ValueError("origins must be HTTP(S) origins without a trailing slash")
+            try:
+                parsed = urlsplit(origin)
+                valid_port = parsed.port is None or 1 <= parsed.port <= 65535
+            except ValueError:
+                valid_port = False
+                parsed = None
+            if (
+                parsed is None
+                or parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+                or parsed.username
+                or parsed.password
+                or not valid_port
+            ):
+                raise ValueError("origins must be valid HTTP(S) origins without paths or credentials")
         return value
 
 

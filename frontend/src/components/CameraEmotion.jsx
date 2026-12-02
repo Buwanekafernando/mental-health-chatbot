@@ -7,19 +7,19 @@ const CameraEmotion = () => {
     const [emotion, setEmotion] = useState("Detecting...");
 
     useEffect(() => {
+        const loadModels = async () => {
+            await faceapi.nets.tinyFaceDetector.loadFromUri("/models");
+            await faceapi.nets.faceExpressionNet.loadFromUri("/models");
+        };
+
+        const startVideo = async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            if (videoRef.current) videoRef.current.srcObject = stream;
+        };
+
         loadModels();
         startVideo();
     }, []);
-
-    const loadModels = async () => {
-        await faceapi.nets.tinyFaceDetector.loadFromUri("/models");
-        await faceapi.nets.faceExpressionNet.loadFromUri("/models");
-    };
-
-    const startVideo = async () => {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-        videoRef.current.srcObject = stream;
-    };
 
     const detectEmotion = async () => {
         if (!videoRef.current) return;

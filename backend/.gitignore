@@ -1,20 +1,14 @@
-# Virtual environment
-venv/
-__pycache__/
-
-# Environment variables (SECRETS)
-.env
-*.env.local
-__pycache__/
-.pytest_cache/
 .venv/
 venv/
-*.pyc
+__pycache__/
+.pytest_cache/
+
+# Secrets; keep only the sanitized template tracked.
+.env
+.env.*
+!.env.example
+
+*.py[cod]
 *.log
-
-# Python files
-*.pyc
-
-# IDE
 .vscode/
 .idea/

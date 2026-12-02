@@ -31,10 +31,9 @@ class LoginRequest(BaseModel):
 @router.post("/register")
 def register(data: RegisterRequest):
     users = get_collection("users")
-    if users.find_one({"email": data.email}):
-        raise HTTPException(status_code=400, detail="User already exists")
-
     try:
+        if users.find_one({"email": data.email}):
+            raise HTTPException(status_code=400, detail="User already exists")
         users.insert_one({
             "email": data.email,
             "hashed_password": hash_password(data.password),
