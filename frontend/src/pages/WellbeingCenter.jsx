@@ -1,8 +1,20 @@
 import { useMemo, useState } from "react";
 import { SUPPORT_CATEGORIES, SUPPORT_MESSAGES } from "../data/supportMessages";
+import useNotifications from "../hooks/useNotifications";
+
+const checkinCopy = {
+    good: "Continue at a comfortable pace and remember to take breaks.",
+    okay: "A steady, comfortable pace is enough. You can take a pause whenever you need one.",
+    tired: "Consider taking a short break or ending your session if you need rest.",
+    stressed: "You may find it helpful to pause briefly, relax your shoulders and take a few comfortable breaths.",
+    preferNot: "No response is needed. Browse the resources here whenever you like.",
+};
 
 const WellbeingCenter = () => {
     const [selectedCategory, setSelectedCategory] = useState("all");
+    const [checkin, setCheckin] = useState("");
+    const [response, setResponse] = useState("");
+    const notifications = useNotifications();
     const visibleMessages = useMemo(
         () => selectedCategory === "all"
             ? SUPPORT_MESSAGES
@@ -17,6 +29,14 @@ const WellbeingCenter = () => {
                 <h1>Well-being Center</h1>
                 <p>Browse practical, predefined reminders for a balanced study routine.</p>
             </header>
+
+            <section className="content-card wellbeing-checkin" aria-labelledby="wellbeing-checkin-title">
+                <h2 id="wellbeing-checkin-title">Optional well-being check-in</h2>
+                <p>This is a private, optional reflection. It is not a score or assessment, and your selection is not sent to a server or saved.</p>
+                <label>How are you feeling right now? <select value={checkin} onChange={(event) => setCheckin(event.target.value)}><option value="">Skip this check-in</option><option value="good">Feeling good</option><option value="okay">Feeling okay</option><option value="tired">Feeling tired</option><option value="stressed">Feeling stressed</option><option value="preferNot">Prefer not to answer</option></select></label>
+                <button className="secondary-button" disabled={!checkin} onClick={() => { setResponse(checkinCopy[checkin]); notifications.ingest({ id: `wellbeing-checkin-${Date.now()}`, type: "WELLBEING_CHECKIN_SUBMITTED", source: "optional-user-checkin", timestamp: Date.now(), metadata: { submitted: true } }); }}>View predefined support</button>
+                {response && <p role="status" className="wellbeing-response">{response}</p>}
+            </section>
 
             <div className="category-filters" aria-label="Support message categories">
                 <button className={selectedCategory === "all" ? "filter-button selected" : "filter-button"} onClick={() => setSelectedCategory("all")}>All</button>

@@ -2,6 +2,7 @@ import { useContext } from "react";
 import { Link } from "react-router-dom";
 import CameraEmotion from "../components/CameraEmotion";
 import AuthContext from "../context/AuthContext";
+import NotificationPreferences from "../components/NotificationPreferences";
 
 const EmptyState = ({ title, children }) => (
     <section className="empty-state">
@@ -31,7 +32,7 @@ export const Dashboard = () => {
             <SummaryCard title="Study time" description="Session summaries will appear after study sessions are implemented." />
             <SummaryCard title="Task progress" description="Task completion summaries are not available yet." />
             <SummaryCard title="Study sessions" description="Session history will be available in a later phase." />
-            <SummaryCard title="Drowsiness alerts" description="Drowsiness monitoring has not been implemented." />
+            <SummaryCard title="Drowsiness monitoring" description="Optional experimental eye-closure indicators are available during a consented Focus Workspace session." />
         </section>
         <section className="reminder-panel">
             <h2>A healthy study reminder</h2>
@@ -75,12 +76,13 @@ export const SessionHistory = () => (
 
 export const Settings = () => (
     <div className="page-stack">
-        <PageHeading title="Settings" description="Account access is available. Study and privacy preferences are planned." />
+        <PageHeading title="Settings" description="Manage temporary reminder, monitoring-quality and audio preferences for this application session." />
         <section className="content-card">
             <h2>Account</h2>
             <p>Signed in as the account shown in the top bar.</p>
         </section>
-        <EmptyState title="Preferences are not available yet">Camera, alert, timer, and privacy preference controls will be added when those features are implemented. No unsaved controls are shown.</EmptyState>
+        <NotificationPreferences />
+        <p className="privacy-note">Notification preferences are temporary and reset when the application reloads. Persistent preferences are planned for Phase 8.</p>
     </div>
 );
 

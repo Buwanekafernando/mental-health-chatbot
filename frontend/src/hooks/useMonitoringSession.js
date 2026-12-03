@@ -19,6 +19,7 @@ export default function useMonitoringSession({ onStopMonitoring } = {}) {
     const next = { status: "active", sessionId, startedAt: timestamp, endedAt: null, stats: createSessionStatistics(sessionId, timestamp), summary: null };
     sessionRef.current = next;
     setSession(next);
+    return next;
   }, []);
   const pause = useCallback(() => {
     const current = sessionRef.current;

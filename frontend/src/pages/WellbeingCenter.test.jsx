@@ -17,4 +17,12 @@ describe('Well-being Center', () => {
     expect(screen.getByText('Pause when tired')).toBeInTheDocument();
     expect(screen.queryByText('Take regular breaks')).not.toBeInTheDocument();
   });
+
+  it('keeps a voluntary check-in optional and displays only predefined support copy', () => {
+    render(<WellbeingCenter />);
+    fireEvent.change(screen.getByLabelText(/How are you feeling/i), { target: { value: 'tired' } });
+    fireEvent.click(screen.getByRole('button', { name: 'View predefined support' }));
+    expect(screen.getByRole('status')).toHaveTextContent(/Consider taking a short break or ending your session/);
+    expect(screen.getByText(/selection is not sent to a server or saved/i)).toBeInTheDocument();
+  });
 });

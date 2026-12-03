@@ -2,62 +2,112 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import useCamera from "./useCamera";
 import { getFaceModelState, loadFaceModels } from "../services/faceModelService";
 import { detectFaces } from "../services/faceDetectionService";
-import { MONITORING_THRESHOLDS } from "../config/monitoringConfig";
 import { ExpressionSmoother } from "../utils/expressionSmoothing";
+import { DROWSINESS_CONFIG } from "../config/drowsinessConfig";
 
-const initial = { modelStatus: "idle", detectorStatus: "idle", expressionModelStatus: "idle", landmarkModelStatus: "idle", monitoringStatus: "inactive", faceCount: null, detectionConfidence: null, expression: null, expressionConfidence: null, expressionProbabilities: null, candidateExpression: null, qualityStatus: "unmonitored", lastObservationAt: null, inferenceDurationMs: null, error: null, landmarkError: null, box: null, frameSize: null, landmarks: null };
+const initial = {
+  modelStatus: "idle", detectorStatus: "idle", expressionModelStatus: "idle", landmarkModelStatus: "idle",
+  monitoringStatus: "inactive", faceCount: null, detectionConfidence: null, expression: null,
+  expressionConfidence: null, expressionProbabilities: null, candidateExpression: null,
+  qualityStatus: "unmonitored", lastObservationAt: null, inferenceDurationMs: null,
+  observationFrequencyHz: 0, observationGapMs: null, error: null, landmarkError: null,
+  expressionError: null, box: null, frameSize: null, landmarks: null,
+};
 
-export default function useFaceMonitoring({ sessionId, sessionActive, cameraConsent, onMonitoringState, onExpressionObservation, onResumeRequired }) {
+export default function useFaceMonitoring({ sessionId, sessionActive, cameraConsent, onMonitoringState, onExpressionObservation, onLandmarkObservation, onResumeRequired }) {
   const videoRef = useRef(null);
   const smoother = useRef(new ExpressionSmoother());
   const generation = useRef(0);
   const timer = useRef(null);
   const landmarksDisabled = useRef(false);
   const landmarkRuntimeError = useRef(null);
+  const lastExpressionAt = useRef(-Infinity);
+  const lastInterfaceUpdateAt = useRef(-Infinity);
+  const sampleTimes = useRef([]);
+  const lastDisplayedStatus = useRef(null);
   const [state, setState] = useState(initial);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [retryVersion, setRetryVersion] = useState(0);
-  const callbacks = useRef({ onMonitoringState, onExpressionObservation });
-  useEffect(() => { callbacks.current = { onMonitoringState, onExpressionObservation }; }, [onMonitoringState, onExpressionObservation]);
+  const callbacks = useRef({ onMonitoringState, onExpressionObservation, onLandmarkObservation });
+  useEffect(() => { callbacks.current = { onMonitoringState, onExpressionObservation, onLandmarkObservation }; }, [onMonitoringState, onExpressionObservation, onLandmarkObservation]);
   const resumeCallback = useRef(onResumeRequired);
   useEffect(() => { resumeCallback.current = onResumeRequired; }, [onResumeRequired]);
   const setMonitoring = useCallback((update) => setState((current) => ({ ...current, ...update })), []);
   const enabled = Boolean(sessionId && sessionActive && cameraConsent);
 
-  const handleStream = useCallback(async (stream) => {
+  const handleStream = useCallback((stream) => {
     const request = ++generation.current;
     setMonitoring({ monitoringStatus: "waiting-camera", error: null });
     let inFlight = false;
+    lastExpressionAt.current = -Infinity;
+    lastInterfaceUpdateAt.current = -Infinity;
+    sampleTimes.current = [];
+    lastDisplayedStatus.current = null;
+
     const loop = async () => {
       if (request !== generation.current || document.visibilityState === "hidden" || inFlight) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2) {
-        timer.current = window.setTimeout(loop, MONITORING_THRESHOLDS.inferenceIntervalMs); return;
+        timer.current = window.setTimeout(loop, DROWSINESS_CONFIG.minimumScheduleDelayMs);
+        return;
       }
       inFlight = true;
       const start = performance.now();
+      const timestamp = Date.now();
+      const models = getFaceModelState();
+      if (!models.coreReady) {
+        inFlight = false;
+        timer.current = window.setTimeout(loop, DROWSINESS_CONFIG.minimumScheduleDelayMs);
+        return;
+      }
+      const expressionDue = models.expressions === "ready" && start - lastExpressionAt.current >= DROWSINESS_CONFIG.expressionIntervalMs;
+      if (expressionDue) lastExpressionAt.current = start;
       try {
-        const result = await detectFaces(video, { now: Date.now(), includeLandmarks: !landmarksDisabled.current && getFaceModelState().landmarksAvailable });
+        const result = await detectFaces(video, {
+          now: timestamp,
+          includeLandmarks: !landmarksDisabled.current && models.landmarksAvailable,
+          includeExpressions: expressionDue,
+        });
+        const inferenceDurationMs = performance.now() - start;
         if (request !== generation.current || !stream.active || document.visibilityState === "hidden") return;
+        const observedAt = performance.now();
+        sampleTimes.current.push(observedAt);
+        sampleTimes.current = sampleTimes.current.filter((sample) => observedAt - sample <= DROWSINESS_CONFIG.samplingWindowMs);
+        const observationFrequencyHz = sampleTimes.current.length > 1
+          ? (sampleTimes.current.length - 1) / ((sampleTimes.current.at(-1) - sampleTimes.current[0]) / 1000)
+          : 0;
+        const observationGapMs = sampleTimes.current.length > 1 ? sampleTimes.current.at(-1) - sampleTimes.current.at(-2) : null;
+        callbacks.current.onLandmarkObservation?.(result, { inferenceDurationMs, observationFrequencyHz, observationGapMs });
+
+        if (result.status !== "face-detected") smoother.current.reset();
         let validatedExpression = null;
-        const candidate = result.observations?.[0];
-        if (candidate) validatedExpression = smoother.current.add(candidate);
-        else smoother.current.reset();
+        if (result.expressionsAnalyzed && result.status === "face-detected") {
+          const candidate = result.observations?.[0];
+          if (candidate) validatedExpression = smoother.current.add(candidate);
+          else smoother.current.reset();
+        }
         const modelState = getFaceModelState();
         if (result.landmarkError) {
           landmarksDisabled.current = true;
           landmarkRuntimeError.current = result.landmarkError;
         }
+        const previous = stateRef.current;
+        const hasFace = result.status === "face-detected";
         const current = {
           monitoringStatus: result.status,
           faceCount: result.faceCount,
           detectionConfidence: result.detectionConfidence ?? null,
-          expression: validatedExpression ?? (result.status === "face-detected" ? smoother.current.getCurrent(Date.now()) : null),
-          expressionConfidence: result.expressionConfidence ?? null,
-          expressionProbabilities: result.probabilities ?? null,
-          candidateExpression: result.candidateExpression ?? null,
+          expression: result.status === "face-detected" ? validatedExpression ?? smoother.current.getCurrent(timestamp) : null,
+          expressionConfidence: result.expressionsAnalyzed ? result.expressionConfidence ?? null : (!hasFace || result.expressionError ? null : previous.expressionConfidence),
+          expressionProbabilities: result.expressionsAnalyzed ? result.probabilities ?? null : (!hasFace || result.expressionError ? null : previous.expressionProbabilities),
+          candidateExpression: result.expressionsAnalyzed ? result.candidateExpression ?? null : (!hasFace || result.expressionError ? null : previous.candidateExpression),
+          expressionError: result.expressionError ?? null,
           qualityStatus: result.quality ?? result.status,
           lastObservationAt: result.timestamp,
-          inferenceDurationMs: performance.now() - start,
+          inferenceDurationMs,
+          observationFrequencyHz,
+          observationGapMs,
           error: null,
           landmarkError: result.landmarkError ?? (modelState.landmarks === "failed"
             ? "68-point landmarks are unavailable. Face and expression monitoring can continue."
@@ -66,17 +116,24 @@ export default function useFaceMonitoring({ sessionId, sessionActive, cameraCons
           box: result.box ?? null, frameSize: result.frameSize ?? null, landmarks: result.landmarks ?? null,
         };
         if (result.landmarkError) landmarksDisabled.current = true;
-        setMonitoring(current);
-        callbacks.current.onMonitoringState?.(result.status, result.timestamp);
+        const statusChanged = result.status !== lastDisplayedStatus.current;
+        if (observedAt - lastInterfaceUpdateAt.current >= DROWSINESS_CONFIG.interfaceUpdateIntervalMs || statusChanged) {
+          lastInterfaceUpdateAt.current = observedAt;
+          lastDisplayedStatus.current = result.status;
+          setMonitoring(current);
+          callbacks.current.onMonitoringState?.(result.status, result.timestamp);
+        }
         if (validatedExpression) callbacks.current.onExpressionObservation?.(validatedExpression);
       } catch {
         smoother.current.reset();
-        setMonitoring({ monitoringStatus: "error", qualityStatus: "unavailable", expression: null, error: "Face monitoring encountered an error. You may continue without camera monitoring." });
+        callbacks.current.onLandmarkObservation?.({ status: "error", faceCount: 0, timestamp: Date.now(), landmarks: null }, { inferenceDurationMs: performance.now() - start });
+        setMonitoring({ monitoringStatus: "error", qualityStatus: "unavailable", expression: null, landmarks: null, error: "Face monitoring encountered an error. You may continue without camera monitoring." });
       } finally {
         inFlight = false;
         if (request === generation.current && stream.active && document.visibilityState !== "hidden") {
           const spent = performance.now() - start;
-          const delay = Math.min(MONITORING_THRESHOLDS.maximumInferenceIntervalMs, Math.max(MONITORING_THRESHOLDS.inferenceIntervalMs, MONITORING_THRESHOLDS.expressionIntervalMs - spent));
+          const targetInterval = Math.max(DROWSINESS_CONFIG.targetLandmarkIntervalMs, spent * 1.25);
+          const delay = Math.min(DROWSINESS_CONFIG.maximumScheduleDelayMs, Math.max(DROWSINESS_CONFIG.minimumScheduleDelayMs, targetInterval - spent));
           timer.current = window.setTimeout(loop, delay);
         }
       }
@@ -88,6 +145,8 @@ export default function useFaceMonitoring({ sessionId, sessionActive, cameraCons
     generation.current += 1;
     window.clearTimeout(timer.current);
     smoother.current.reset();
+    sampleTimes.current = [];
+    callbacks.current.onLandmarkObservation?.({ status: status === "disconnected" ? "camera-disconnected" : "unavailable", faceCount: 0, timestamp: Date.now(), landmarks: null });
     setMonitoring({ monitoringStatus: status === "resume-required" ? "paused" : "unavailable", qualityStatus: "unavailable", expression: null, landmarks: null, error: message });
   }, [setMonitoring]);
 
@@ -95,6 +154,8 @@ export default function useFaceMonitoring({ sessionId, sessionActive, cameraCons
     generation.current += 1;
     window.clearTimeout(timer.current);
     smoother.current.reset();
+    sampleTimes.current = [];
+    callbacks.current.onLandmarkObservation?.({ status: "inactive", faceCount: 0, timestamp: Date.now(), landmarks: null });
     callbacks.current.onMonitoringState?.("paused", Date.now());
   }, []);
 
@@ -107,6 +168,7 @@ export default function useFaceMonitoring({ sessionId, sessionActive, cameraCons
       smoother.current.reset();
       landmarksDisabled.current = false;
       landmarkRuntimeError.current = null;
+      sampleTimes.current = [];
       setState({ ...initial, monitoringStatus: sessionActive ? "waiting-camera" : "inactive" });
       return undefined;
     }
@@ -143,6 +205,7 @@ export default function useFaceMonitoring({ sessionId, sessionActive, cameraCons
         generation.current += 1;
         window.clearTimeout(timer.current);
         smoother.current.reset();
+        sampleTimes.current = [];
         setMonitoring({ monitoringStatus: "paused", qualityStatus: "unmonitored", expression: null, landmarks: null, error: "Monitoring stopped because this tab is hidden. Resume intentionally to continue." });
         resumeCallback.current?.();
       }

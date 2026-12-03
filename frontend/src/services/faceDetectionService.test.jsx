@@ -50,6 +50,35 @@ describe('face detection result validation', () => {
     expect(result.landmarks.leftEyebrow).toHaveLength(5);
   });
 
+  it('supports higher-frequency landmark inference without running expression classification', async () => {
+    const video = { readyState: 2, videoWidth: 640, videoHeight: 480 };
+    const points = Array.from({ length: 68 }, (_, index) => ({ x: index + 1, y: index + 2 }));
+    const landmarks = { positions: points, getJawOutline: () => points.slice(0, 17), getLeftEyeBrow: () => points.slice(17, 22), getRightEyeBrow: () => points.slice(22, 27), getLeftEye: () => points.slice(36, 42), getRightEye: () => points.slice(42, 48), getMouth: () => points.slice(48), getNose: () => points.slice(27, 36) };
+    const task = { withFaceExpressions: vi.fn(), run: vi.fn() };
+    const landmarkTask = { withFaceExpressions: vi.fn(), run: vi.fn().mockResolvedValue([{ ...detection(), landmarks }]) };
+    task.withFaceLandmarks = vi.fn().mockReturnValue(landmarkTask);
+    detectAllFaces.mockReturnValueOnce(task);
+    const result = await detectFaces(video, { includeLandmarks: true, includeExpressions: false });
+    expect(task.withFaceLandmarks).toHaveBeenCalledWith(false);
+    expect(landmarkTask.withFaceExpressions).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'face-detected', expressionsAnalyzed: false, landmarks: expect.any(Object) });
+  });
+
+  it('retains landmark observations if the less-frequent expression pass fails', async () => {
+    const video = { readyState: 2, videoWidth: 640, videoHeight: 480 };
+    const points = Array.from({ length: 68 }, (_, index) => ({ x: index + 1, y: index + 2 }));
+    const landmarks = { positions: points, getJawOutline: () => points.slice(0, 17), getLeftEyeBrow: () => points.slice(17, 22), getRightEyeBrow: () => points.slice(22, 27), getLeftEye: () => points.slice(36, 42), getRightEye: () => points.slice(42, 48), getMouth: () => points.slice(48), getNose: () => points.slice(27, 36) };
+    const expressionTask = { withFaceExpressions: vi.fn().mockRejectedValue(new Error('expression failure')) };
+    const fallbackLandmarks = { run: vi.fn().mockResolvedValue([{ ...detection(), landmarks }]) };
+    detectAllFaces
+      .mockReturnValueOnce({ withFaceLandmarks: vi.fn().mockReturnValue(expressionTask) })
+      .mockReturnValueOnce({ withFaceLandmarks: vi.fn().mockReturnValue(fallbackLandmarks) });
+    const result = await detectFaces(video, { includeLandmarks: true, includeExpressions: true });
+    expect(result).toMatchObject({ status: 'face-detected', expressionsAnalyzed: false, landmarks: expect.any(Object) });
+    expect(result.expressionError).toMatch(/eye landmark monitoring can continue/i);
+    expect(result.observations).toEqual([]);
+  });
+
   it('falls back to expression-only detection if landmark inference throws', async () => {
     const video = { readyState: 2, videoWidth: 640, videoHeight: 480 };
     detectAllFaces

@@ -4,8 +4,11 @@ import * as faceapi from "face-api.js";
 import useCamera from "../src/hooks/useCamera.js";
 import { detectFaces } from "../src/services/faceDetectionService.js";
 import { getFaceModelState, loadFaceModels } from "../src/services/faceModelService.js";
+import { DrowsinessDetectionService } from "../src/services/drowsinessDetectionService.js";
 import { runSequentialBenchmark } from "../src/utils/inferenceBenchmark.js";
 import { mirrorFaceBox, mirrorLandmarkPoint } from "../src/utils/landmarkOverlay.js";
+import { buildEyeCalibration } from "../src/utils/calibrationUtils.js";
+import { NotificationManager } from "../src/services/notificationManager.js";
 
 const GROUP_COUNTS = { jaw: 17, leftEyebrow: 5, rightEyebrow: 5, nose: 9, leftEye: 6, rightEye: 6, mouth: 20 };
 const COLORS = { jaw: "#64748b", leftEyebrow: "#a855f7", rightEyebrow: "#c026d3", nose: "#f59e0b", leftEye: "#0ea5e9", rightEye: "#22c55e", mouth: "#f97316" };
@@ -27,6 +30,56 @@ function sourceSize(source) {
 }
 
 function errorText(error) { return error instanceof Error ? error.message : "An unexpected diagnostic error occurred."; }
+
+function syntheticEye(ear, offset = 0) {
+  const vertical = ear * 1.5;
+  return [{ x: offset, y: 0 }, { x: offset + 1, y: -vertical }, { x: offset + 2, y: -vertical }, { x: offset + 3, y: 0 }, { x: offset + 2, y: vertical }, { x: offset + 1, y: vertical }];
+}
+
+function syntheticLandmarks(ear) {
+  const mouth = Array.from({ length: 20 }, (_, index) => ({ x: index, y: 0 }));
+  Object.assign(mouth[12], { x: 0 }); Object.assign(mouth[16], { x: 4 });
+  [13, 14, 15].forEach((index) => { mouth[index] = { x: index - 12, y: -0.2 }; });
+  [17, 18, 19].forEach((index) => { mouth[index] = { x: 19 - index, y: 0.2 }; });
+  const group = (count) => Array.from({ length: count }, (_, index) => ({ x: index + 1, y: index + 2 }));
+  return { jaw: group(17), leftEyebrow: group(5), rightEyebrow: group(5), nose: group(9), leftEye: syntheticEye(ear), rightEye: syntheticEye(ear, 10), mouth };
+}
+
+function runSyntheticClosureScenario() {
+  const engine = new DrowsinessDetectionService({ sessionId: "synthetic-diagnostic-session" });
+  let output;
+  const feed = (from, to, ear) => {
+    for (let timestamp = from; timestamp <= to; timestamp += 200) {
+      output = engine.observe({ timestamp, status: "face-detected", faceCount: 1, detectionConfidence: 0.99, quality: "usable", landmarks: syntheticLandmarks(ear) });
+    }
+  };
+  feed(0, 1000, 0.3);
+  feed(1200, 3600, 0.08);
+  const calibration = buildEyeCalibration({ openSamples: Array(10).fill(0.3), closedSamples: Array(5).fill(0.08) });
+  return { label: "Synthetic landmarks only; no camera or model output", openEar: 0.3, closedEar: 0.08, achievedHz: output.observationFrequencyHz, state: output.drowsinessState, eventCount: output.events.length, calibration };
+}
+
+function runSyntheticNotificationScenario() {
+  let now = 0;
+  const manager = new NotificationManager({ now: () => now });
+  manager.startSession("synthetic-phase5-session", now);
+  now = 20 * 60_000; manager.tick(now);
+  const eyeReminder = manager.snapshot().notifications.find((item) => item.category === "eye-relaxation");
+  if (eyeReminder) manager.snooze(eyeReminder.id, 5, now);
+  now = 25 * 60_000; manager.tick(now);
+  const drowsiness = manager.ingest({ id: "synthetic-prolonged-eye-closure", type: "PROLONGED_EYE_CLOSURE", source: "synthetic-diagnostic-event", sessionId: "synthetic-phase5-session", timestamp: now, severity: "warning", metadata: { repeated: true, closureDurationMs: 2200 } });
+  manager.reportAudio("synthetic-prolonged-eye-closure", false);
+  if (drowsiness) manager.reportFeedback(drowsiness.id, "intentional-closure", now);
+  const duplicateSuppressed = manager.ingest({ id: "synthetic-prolonged-eye-closure", type: "PROLONGED_EYE_CLOSURE", source: "synthetic-diagnostic-event", sessionId: "synthetic-phase5-session", timestamp: now, metadata: { repeated: true } }) === null;
+  now += 10_000;
+  manager.updateMonitoring({ status: "multiple-faces", optedIn: true, timestamp: now });
+  manager.tick(now + 10_000);
+  now += 20_000;
+  manager.updateMonitoring({ status: "face-detected", optedIn: true, timestamp: now });
+  const snapshot = manager.snapshot();
+  manager.finishSession("completed", now + 1000);
+  return { syntheticOnly: true, cameraUsed: false, databaseUsed: false, duplicateSuppressed, notificationCount: snapshot.notifications.length, notifications: snapshot.notifications.map(({ category, priority, title, snoozedUntil, dismissed, audioPlaybackStatus, feedback }) => ({ category, priority, title, snoozedUntil, dismissed, audioPlaybackStatus, feedback: feedback?.reason ?? null })), completionIncludedAfterFinish: manager.snapshot().notifications.some((item) => item.title === "Session complete") };
+}
 
 export function Overlay({ result, width, height, mirrored, mode }) {
   if (!result || result.faceCount !== 1 || !width || !height) return null;
@@ -67,6 +120,8 @@ export function FocusMindDiagnostic() {
   const [benchmarkResults, setBenchmarkResults] = useState([]);
   const [benchmarkProgress, setBenchmarkProgress] = useState("");
   const [diagnosticError, setDiagnosticError] = useState("");
+  const [syntheticResult, setSyntheticResult] = useState(null);
+  const [notificationScenario, setNotificationScenario] = useState(null);
   const [imageMirrored, setImageMirrored] = useState(false);
 
   const onStream = useCallback(() => { setCameraMessage("Camera active; video is processed in this browser only."); }, []);
@@ -254,6 +309,18 @@ export function FocusMindDiagnostic() {
       {current?.landmarkError && <p role="status">{current.landmarkError}</p>}
       <table><thead><tr><th>Landmark group</th><th>Expected</th><th>Observed</th></tr></thead><tbody>{Object.entries(GROUP_COUNTS).map(([name, count]) => <tr key={name}><td>{name}</td><td>{count}</td><td>{current?.landmarks?.[name]?.length ?? "—"}</td></tr>)}</tbody></table>
       <h3>Expression probabilities</h3>{current?.probabilities ? <pre>{JSON.stringify(current.probabilities, null, 2)}</pre> : <p className="muted">No single-face expression observation available.</p>}
+    </section>
+    <section>
+      <h2>Phase 4 synthetic eye scenario</h2>
+      <p>Synthetic landmark fixtures exercise EAR, calibration, sampling continuity and sustained-closure rules. These coordinates are mocked and do not verify face-api.js accuracy or real-world performance.</p>
+      <button onClick={() => setSyntheticResult(runSyntheticClosureScenario())}>Run synthetic open and sustained-closure scenario</button>
+      {syntheticResult && <pre>{JSON.stringify(syntheticResult, null, 2)}</pre>}
+    </section>
+    <section>
+      <h2>Phase 5 notification scenarios</h2>
+      <p>These are synthetic application events and mocked timestamps. No camera, user account, backend, database, or real study history is used.</p>
+      <button onClick={() => setNotificationScenario(runSyntheticNotificationScenario())}>Run synthetic reminder, drowsiness, duplicate, snooze, recovery, feedback, and completion scenarios</button>
+      {notificationScenario && <pre>{JSON.stringify(notificationScenario, null, 2)}</pre>}
     </section>
     <section>
       <h2>Sequential inference benchmark</h2>

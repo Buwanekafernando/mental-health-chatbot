@@ -4,7 +4,7 @@
 
 FocusMind is being restructured from a mental-health chatbot prototype into a browser-based study productivity and well-being application. The planned platform will use optional, browser-side face-api.js processing and study-session data. **The application does not use Generative AI, LLM APIs, RAG, or multi-agent systems.**
 
-Phase 3.1 integrates the upstream 68-point facial landmark model and optional local overlay. The project now has browser-side face, landmark, and expression monitoring foundations. Drowsiness detection, personal calibration, task planning, persistent analytics, and database-backed session history remain future work.
+Phase 5 adds temporary, deterministic smart notifications and predefined study recommendations around the Phase 4 browser-side monitoring foundation. Task planning, persistent analytics, and database-backed session history remain future work.
 
 ## Current implementation
 
@@ -14,6 +14,9 @@ Phase 3.1 integrates the upstream 68-point facial landmark model and optional lo
 - face-api.js 0.22.2, TinyFaceDetector, 68-point landmark, and face-expression weights are loaded locally in the browser. Camera access requires an active temporary session and separate consent. Images, video, landmarks, and expression observations are not sent to the backend or persisted.
 - The Focus Workspace supports session start, pause, resume, completion, cancellation, optional camera monitoring, face/no-face/multiple-face status, filtered expression estimates, temporary summary statistics, and camera-free sessions.
 - Landmark readiness is reported separately from face-detector and expression-model readiness. If landmark loading fails, face and expression monitoring can continue. The optional mirrored landmark overlay is shown only for a valid one-face landmark result.
+- During a consented active focus session, Focus Workspace calculates left/right EAR, classifies open/closed/uncertain eye states, tracks only continuous timestamped eye closures, and can show an EAR-based eye-closure percentage proxy over a 60-second rolling window. The experimental default threshold is 0.20 until optional personal calibration completes.
+- Calibration, closure events, sampling quality, and session summaries remain in memory. The optional Web Audio alert is a short moderate beep, enabled only after a user action, with volume, mute, test, cooldown, dismissal, and incorrect-alert feedback controls. Camera-free sessions remain supported.
+- Facial monitoring is experimental. Sustained eye closure may prompt the user to consider resting; it is not evidence of sleep, fatigue, diagnosis, concentration, or safety. There is no real-world accuracy claim.
 - Live MongoDB connectivity, backend startup with local settings, and database-backed authentication remain unverified and deferred. The local JWT secret needs replacement, and the correct existing database name must be confirmed before connecting.
 
 This is a study productivity tool, not a mental health treatment service. Facial expressions must not be treated as confirmed emotional states or diagnoses.
@@ -23,7 +26,7 @@ This is a study productivity tool, not a mental health treatment service. Facial
 - Frontend: React, Vite, React Router, Axios, face-api.js.
 - Backend: FastAPI, Pydantic, PyMongo, JWT, bcrypt.
 - Database: MongoDB, preserving existing collections and historical data without migrations.
-- Face processing: `frontend/src/services/faceModelService.js` shares independent model loads and supports controlled retry. `faceDetectionService.js` chains multi-face detection, 68-point landmarks, and expression inference without duplicating face detection. The extraction utility validates all 68 positions and expected group sizes (17 jaw, 5 each brow, 6 each eye, 9 nose, 20 mouth). The camera preview's optional SVG overlay mirrors and scales points with the video. `useCamera`, `useFaceMonitoring`, and `useMonitoringSession` separate camera, inference, and session lifecycle. The combined inference loop remains non-overlapping at approximately 1 Hz (0.5–2 second scheduling interval); this is not sufficient for blink-duration measurements. Phase 4 must evaluate a faster, measured landmark schedule while keeping expression inference less frequent. A confidence-weighted rolling 5-second window requires three valid observations before confirming an expression. Thresholds are 0.60 face confidence and 0.65 expression confidence.
+- Face processing: `frontend/src/services/faceModelService.js` shares independent model loads and supports controlled retry. `faceDetectionService.js` performs one face-detection pass per observation, adding 68-point landmarks on each pass and expression classification about once per second. Landmark groups are validated. `useCamera`, `useFaceMonitoring`, and `useMonitoringSession` coordinate camera, inference, and session lifecycle. Face/landmark inference targets 200 ms and adapts to measured latency without overlapping calls; expression classification runs about once per second and React updates about twice per second. These are targets, not measured hardware results. The five-second expression window requires three valid observations; confidence thresholds remain 0.60 face and 0.65 expression.
 - Session statistics remain in memory. Monitoring duration excludes long inference gaps; expression distributions are observation-based. Face presence is not a focus score. The backend facial-observation endpoint is not called by the frontend.
 
 Proposed future entities and relationships: a user owns settings, subjects, tasks, study goals, calibration profiles, and study sessions. A session can have facial-expression observations, drowsiness events, break sessions, well-being check-ins, notifications, and task progress. These are architecture notes only; Phase 2 creates no collections or migrations.
@@ -56,7 +59,7 @@ The benchmark runs detector-only, detector plus 68-point landmarks, and detector
 
 Manual diagnostic checklist: confirm the camera is off on page open; select an authorized image and verify one face, finite 68 points, 6 points per eye and 20 mouth points; inspect all/eyes/mouth/box overlays; with explicit consent start the camera and check blinking, brief voluntary eye closure, mouth movement, face absence, multiple faces and poor lighting; stop the test and hide the tab to confirm tracks stop and do not restart; inspect DevTools Network to confirm there are no image, video or landmark submissions; run each benchmark without changing its input during measurement. Do not deliberately deprive yourself of sleep. Real webcam acceptance is pending until these steps are performed on an authorized device.
 
-Scheduling recommendation for Phase 4: keep one sequential face/landmark inference loop, use the benchmark on the target device before setting a cadence, and adapt the next delay from measured inference duration while preventing overlap. Start evaluation around 5 observations/second and increase toward 10 only if p95 latency, missed frames and sustained browser responsiveness support it; 10-15 Hz is a provisional target, not an achieved result. Run expression classification less often (initially around 1 Hz), reuse a compatible face detection result only if the installed API supports it without repeating detector work, and update UI at 1-2 Hz. Do not use the current approximately 1 Hz production loop for blink timing. Benchmark results and live webcam tests are still required before choosing a final schedule. MongoDB/JWT/live backend verification remains deferred.
+The current 200 ms face/landmark schedule is provisional and has not been benchmarked on target hardware. Eye monitoring requires at least 2 valid observations per second and gaps no greater than 750 ms; otherwise closure classification is suspended. Verify target-device p95 latency, continuity, and browser responsiveness before relying on the cadence. MongoDB/JWT/live backend verification remains deferred.
 
 ## Local setup
 
@@ -120,12 +123,44 @@ Tests use mocked database dependencies; they do not verify live MongoDB or datab
 - The previously prepared normalized-email index script is retained but not run or applied in this phase. Its duplicate preflight and any index migration remain pending until the database is reachable and its name is confirmed.
 - The Well-being Center is a static library. It does not infer needs from facial expressions and is not a substitute for professional support.
 
+## Phase 4 drowsiness monitoring
+
+`eyeAspectRatio.js` computes the six-point EAR for each eye as `(d(P2,P6) + d(P3,P5)) / (2 * d(P1,P4))`. It rejects malformed, nonfinite, degenerate, or substantially asymmetric eye measurements. An asymmetric wink is uncertain rather than bilateral closure. The default threshold is an experimental 0.20 with 0.035 hysteresis. Optional calibration collects an open-eye baseline and naturally blinking observations; a safe brief closed-eye sample is optional. Median and median absolute deviation produce the threshold. Open-only calibration uses 72% of the open baseline. Calibration remains in memory.
+
+One non-overlapping face/landmark inference loop targets a 200 ms interval and lengthens its delay based on measured inference time. Expression classification runs around once per second; interface refresh is about twice per second. These are targets, not benchmark results. The monitor requires at least five valid observations averaging 2 Hz and rejects gaps over 750 ms before it will track sustained closure. Brief closure below 0.5 seconds does not alert; a continuously supported bilateral closure must reach 2 seconds to produce one event. Three validated events within five minutes are marked repeated.
+
+The 60-second eye-closure calculation is an EAR-based proxy, not clinically validated PERCLOS. It uses valid closed-eye duration divided by valid eye-observation duration and remains unavailable until coverage reaches 30%. Missing faces, multiple faces, invalid landmarks, paused or hidden-tab time, and unsupported gaps are excluded. The optional MAR estimate uses inner-mouth points and reports prolonged mouth opening as a supplementary indicator only; it never alarms by itself. Head orientation is not implemented.
+
+The local Web Audio alert is a moderate short beep, requires a user action to enable, has test/volume/mute controls, a cooldown, and no overlapping playback. Events and incorrect-alert feedback remain in memory. The feature is experimental and is neither a medical assessment nor a safety-critical monitor. No real-world drowsiness accuracy or false-alarm rate is claimed.
+
+The development-only diagnostic page also offers a synthetic eye scenario. Its generated coordinates exercise calculations and state rules; they do not represent model output or verify real faces. Actual face/webcam inference, cadence, calibration usability, false alarms, and audio still require the Phase 10 manual acceptance checklist below. The production cadence has not been benchmarked on target hardware. MongoDB/JWT/live backend verification and model-weight redistribution licensing remain deferred.
+
+## Phase 5 notifications and recommendations
+
+`frontend/src/services/recommendationEngine.js` validates typed application events and applies deterministic rules. `notificationManager.js` coordinates in-memory notifications, priorities, active study time, reminder intervals, event deduplication, cooldowns, snoozes, dismissal, and feedback. `NotificationProvider` is mounted inside the authenticated application shell; no notification or preference records are sent to FastAPI or MongoDB. Future task and focus-timer event types are contracts only and currently have no producer.
+
+Supported current event types include `PROLONGED_EYE_CLOSURE`, `REPEATED_EYE_CLOSURE`, `MONITORING_UNAVAILABLE`, `MONITORING_QUALITY_LOW`, `MONITORING_RECOVERED`, `STUDY_DURATION_REACHED`, session lifecycle events, and `WELLBEING_CHECKIN_SUBMITTED`. Task, study-goal, focus-interval, and break lifecycle names are reserved integration contracts. Event metadata is restricted to small scalar fields and approved string lists; facial image, video, frame, landmark, and embedding keys are excluded. Notifications contain an ID, rule and source event IDs, optional session ID, category, priority, copy, creation/expiry timestamps, read/dismissed/snoozed state, actions, audio status, and a deduplication key.
+
+Default routine thresholds are 25 minutes for a short study break, 50 minutes for a longer break/stretch suggestion, 20 minutes for eye relaxation, 50 minutes for stretching, and 60 minutes for hydration. Thresholds use accumulated active session timestamps; paused time and time outside sessions are excluded. Compatible reminders are coalesced. One interrupted monitoring condition must persist for 10 seconds while the session and camera consent are active before guidance appears; recovery dismisses the obsolete notice. Camera-free sessions still receive routine study reminders.
+
+Validated Phase 4 prolonged-closure events create a high-priority in-memory notification. The existing Phase 4 `AudioAlertService` remains the only playback path; Phase 5 does not play audio. Its mute, user-gesture enable, volume, and 30-second service cooldown remain in force, and the notification stores the playback result. Repeated events use predefined rest guidance. No message diagnoses sleepiness or asks a student to study through it.
+
+The notification bell provides unread count, recent history, category filter, mark-read, mark-all-read, dismissal, eligible routine snoozing, optional drowsiness false-alert feedback, and clear-history controls. History is capped at 100 records and expires after 24 hours. Routine snooze options are 5, 10, and 15 minutes; expiry rechecks that the original session and rule are still active. Session completion clears pending routine snoozes and may add a low-priority completion note; cancellation does not. Notifications and settings reset on reload/logout. Settings interval bounds: break 5–240 minutes, hydration 10–240, eye relaxation 5–120, stretching 10–240; audio volume is 0–0.30. Preferences are temporary; persistence is deferred to Phase 8.
+
+The Well-being Center offers an optional self-reported check-in with predefined support copy. The selected response exists only in the mounted page component; it is not included in an event, notification, API request, browser storage, or database. There is no mental-health score, facial-expression inference, chatbot, or Generative AI recommendation.
+
+The development-only diagnostic page at `http://localhost:5173/devtools/landmark-model-check.html` now includes a synthetic notification scenario for reminders, duplicate suppression, snooze, monitoring recovery, drowsiness feedback, and completion. Its events and timestamps are mocked. Production build excludes this page. Run it with `cd frontend; npm.cmd run dev` and open the URL Vite prints if the port differs. Automated Phase 5 checks use fake timestamps; they do not establish reminder timing or usability on a real browser/device.
+
+### Consolidated Phase 10 manual acceptance
+
+Use an authorized test account and camera only after explicit consent. Verify positive real-face inference, webcam permission/start/stop and hidden-tab behavior, landmark alignment, calibration usability, drowsiness accuracy and false alarms, target-device inference cadence/performance, and audio enable/mute/volume/cooldown. Verify study reminder timing across active, paused, resumed, cancelled, and completed sessions; camera-free reminders; duplicate/cooldown behavior; snooze, dismiss, and recovery; notification priority/read/filter usability; and optional check-in behavior. Inspect browser network activity for facial data and well-being values. Also verify live MongoDB connectivity, JWT configuration and expiry, credential rotation, live backend integration, and model-weight redistribution licensing. None of these manual checks is claimed as passed by the automated tests.
+
 ## Roadmap
 
 1. Project audit and stabilization (implementation and mocked verification complete; live MongoDB checks deferred).
 2. Application restructuring and removal of Generative AI (implemented; mocked verification available).
 3. Face detection and facial expression monitoring (landmark integration implemented; manual browser acceptance pending).
-4. Drowsiness detection and personal calibration.
+4. Drowsiness detection and personal calibration (experimental implementation complete; manual acceptance pending).
 5. Smart alerts and rule-based recommendations.
 6. Focus session and timer management.
 7. Task management and study planning.
@@ -133,4 +168,4 @@ Tests use mocked database dependencies; they do not verify live MongoDB or datab
 9. UI/UX redesign and integration.
 10. Testing, optimization and deployment.
 
-Phase 4 drowsiness detection, eye calibration, EAR/PERCLOS, and alarms are not implemented. The current combined inference cadence is not a validated blink-monitoring cadence; Phase 4 must measure and tune a higher-frequency landmark loop. Manual webcam acceptance remains pending.
+Positive real-face inference, real webcam acceptance, actual target-device performance, false-alarm evaluation, calibration usability, and audio behavior remain pending for Phase 10. Do not treat the system as safety-critical. Manual MongoDB/JWT/backend verification and model-weight redistribution review also remain pending.

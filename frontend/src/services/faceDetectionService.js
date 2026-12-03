@@ -30,23 +30,32 @@ export function getInputDimensions(input) {
   return ready && width > 0 && height > 0 ? { width, height } : null;
 }
 
-export async function detectFaces(input, { includeLandmarks = false, now = Date.now() } = {}) {
+export async function detectFaces(input, { includeLandmarks = false, includeExpressions = true, now = Date.now() } = {}) {
   const frameSize = getInputDimensions(input);
   if (!frameSize) {
     return { status: "waiting", faceCount: 0, observations: [], timestamp: now };
   }
   let landmarkPipelineFailed = false;
+  let expressionPipelineFailed = false;
   let detectionTask = faceapi.detectAllFaces(input, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.1 }));
   let detections;
   if (includeLandmarks) {
     try {
-      detections = await detectionTask.withFaceLandmarks(false).withFaceExpressions();
+      const landmarkTask = detectionTask.withFaceLandmarks(false);
+      if (includeExpressions) {
+        try { detections = await landmarkTask.withFaceExpressions(); }
+        catch {
+          expressionPipelineFailed = true;
+          const retryTask = faceapi.detectAllFaces(input, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.1 }));
+          detections = await retryTask.withFaceLandmarks(false).run();
+        }
+      } else detections = await landmarkTask.run();
     } catch {
       landmarkPipelineFailed = true;
       detectionTask = faceapi.detectAllFaces(input, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.1 }));
-      detections = await detectionTask.withFaceExpressions();
+      detections = await (includeExpressions ? detectionTask.withFaceExpressions() : detectionTask.run());
     }
-  } else detections = await detectionTask.withFaceExpressions();
+  } else detections = await (includeExpressions ? detectionTask.withFaceExpressions() : detectionTask.run());
 
   if (!Array.isArray(detections)) throw new Error("Face detection returned an invalid result.");
   if (!detections.length) return { status: "no-face", faceCount: 0, observations: [], timestamp: now };
@@ -59,9 +68,8 @@ export async function detectFaces(input, { includeLandmarks = false, now = Date.
     return { status: "uncertain", faceCount: 1, detectionConfidence, observations: [], timestamp: now };
   }
 
-  const probabilities = normalizeProbabilities(face.expressions);
-  if (!probabilities) return { status: "uncertain", faceCount: 1, detectionConfidence, observations: [], timestamp: now };
-  const candidate = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0];
+  const probabilities = includeExpressions ? normalizeProbabilities(face.expressions) : null;
+  const candidate = probabilities ? Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0] : null;
   const expressionConfidence = candidate?.[1] ?? null;
   const box = face.detection?.box ?? null;
   const quality = assessFrameQuality(frameSize, box);
@@ -76,12 +84,14 @@ export async function detectFaces(input, { includeLandmarks = false, now = Date.
     landmarkError: landmarkPipelineFailed || (includeLandmarks && !landmarkGroups)
       ? "The landmark model did not return valid 68-point coordinates. Expression monitoring remains available."
       : null,
+    expressionsAnalyzed: includeExpressions && !expressionPipelineFailed,
+    expressionError: expressionPipelineFailed ? "Expression inference failed for this observation; eye landmark monitoring can continue." : null,
     timestamp: now,
     quality: quality.quality,
     candidateExpression: candidate?.[0] ?? null,
-    expressionConfidence,
-    probabilities,
-    observations: expressionConfidence >= MONITORING_THRESHOLDS.minimumExpressionConfidence
+    expressionConfidence: expressionPipelineFailed ? null : expressionConfidence,
+    probabilities: expressionPipelineFailed ? null : probabilities,
+    observations: !expressionPipelineFailed && expressionConfidence !== null && expressionConfidence >= MONITORING_THRESHOLDS.minimumExpressionConfidence
       ? [{ expression: candidate[0], confidence: expressionConfidence, timestamp: now }]
       : [],
   };
