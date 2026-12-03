@@ -4,11 +4,13 @@ import { EXPRESSION_LABELS, MONITORING_MESSAGES } from "../config/monitoringConf
 import useMonitoringSession from "../hooks/useMonitoringSession";
 import useFaceMonitoring from "../hooks/useFaceMonitoring";
 import { createSessionStatistics, applyStatisticsTick, addExpressionObservation } from "../utils/monitoringStatistics";
+import { mirrorFaceBox, mirrorLandmarkPoint } from "../utils/landmarkOverlay";
 
 const displayTime = (milliseconds = 0) => {
   const seconds = Math.floor(milliseconds / 1000);
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 };
+const currentTimestamp = () => Date.now();
 
 function SessionSummary({ summary, cameraUsed }) {
   if (!summary) return null;
@@ -36,10 +38,11 @@ export default function CameraEmotion() {
   const [cameraConsent, setCameraConsent] = useState(false);
   const [stats, setStats] = useState(null);
   const [cameraWasUsed, setCameraWasUsed] = useState(false);
+  const [showLandmarkOverlay, setShowLandmarkOverlay] = useState(false);
   const [now, setNow] = useState(0);
   const stopMonitoringRef = useRef(() => {});
   const stopMonitoring = useCallback(() => stopMonitoringRef.current(), []);
-  const requireResume = useCallback(() => setCameraConsent(false), []);
+  const requireResume = useCallback(() => { setCameraConsent(false); setShowLandmarkOverlay(false); }, []);
   const { session, start, pause, resume, finish } = useMonitoringSession({ onStopMonitoring: stopMonitoring });
   const active = session.status === "active";
   // The always-available lifecycle controller stops camera tracks on finish/logout.
@@ -75,24 +78,28 @@ export default function CameraEmotion() {
     };
   }, [finish]);
 
-  const begin = () => { setStats(null); setCameraWasUsed(false); setCameraConsent(false); setNow(Date.now()); start(); };
+  const begin = () => { setStats(null); setCameraWasUsed(false); setCameraConsent(false); setShowLandmarkOverlay(false); setNow(Date.now()); start(); };
+  const pauseSession = () => { setShowLandmarkOverlay(false); pause(); };
   const grantCameraConsent = (consented) => {
     if (consented && active && !stats) {
       setStats(createSessionStatistics(session.sessionId, Date.now()));
       setCameraWasUsed(true);
     }
+    if (!consented) setShowLandmarkOverlay(false);
     setCameraConsent(consented);
   };
   const end = (status = "completed") => {
     if (stats) {
-      const finalStats = applyStatisticsTick(stats, { timestamp: Date.now(), sessionActive: active, cameraActive: monitoringActive, monitoringStatus: monitoring.monitoringStatus });
-      finalStats.activeMs = session.stats?.activeMs ?? Math.max(0, Date.now() - session.startedAt);
+      const endedAt = currentTimestamp();
+      const finalStats = applyStatisticsTick(stats, { timestamp: endedAt, sessionActive: active, cameraActive: monitoringActive, monitoringStatus: monitoring.monitoringStatus });
+      finalStats.activeMs = session.stats?.activeMs ?? Math.max(0, endedAt - session.startedAt);
       finalStats.unmonitoredMs = Math.max(0, finalStats.activeMs - finalStats.monitoredMs - finalStats.uncertainMs);
-      finalStats.endedAt = Date.now();
+      finalStats.endedAt = endedAt;
       setStats(finalStats);
       finish(status, finalStats);
     } else finish(status);
     setCameraConsent(false);
+    setShowLandmarkOverlay(false);
   };
   const elapsed = active
     ? (session.stats?.activeMs ?? 0) + Math.max(0, now - (session.stats?.lastTickAt ?? session.startedAt))
@@ -105,7 +112,7 @@ export default function CameraEmotion() {
       {session.status === "idle" || ["completed", "cancelled"].includes(session.status)
         ? <button className="primary-link" onClick={begin}>Start Session</button>
         : <div className="control-actions">
-          {active && <button className="secondary-button" onClick={pause}>Pause Session</button>}
+          {active && <button className="secondary-button" onClick={pauseSession}>Pause Session</button>}
           {session.status === "paused" && <button className="primary-link" onClick={resume}>Resume Session</button>}
           <button className="secondary-button" onClick={() => end("completed")}>End Session</button>
           <button className="secondary-button" onClick={() => end("cancelled")}>Cancel Session</button>
@@ -118,21 +125,30 @@ export default function CameraEmotion() {
       <p>Camera-free session: you can study without enabling this option.</p>
     </section>}
     {active && cameraConsent && <section className="content-card monitoring-panel" aria-label="Live monitoring">
-      <div className="monitoring-header"><div><h2>Local camera monitoring</h2><span className={`monitoring-indicator ${monitoringActive ? "active" : "inactive"}`}><span aria-hidden="true">●</span> {monitoringActive ? "Monitoring active" : "Monitoring inactive"}</span></div><span>Model: {monitoring.modelStatus}</span></div>
-      {monitoring.error && <div className="monitoring-notice" role="status">{monitoring.error}{monitoring.modelStatus === "failed" && <button onClick={monitoring.retry}>Retry model loading</button>}</div>}
+      <div className="monitoring-header"><div><h2>Local camera monitoring</h2><span className={`monitoring-indicator ${monitoringActive ? "active" : "inactive"}`}><span aria-hidden="true">●</span> {monitoringActive ? "Monitoring active" : "Monitoring inactive"}</span></div></div>
+      <dl className="monitoring-stats model-readiness" aria-label="Model readiness">
+        <div><dt>Face detector</dt><dd>{monitoring.detectorStatus}</dd></div>
+        <div><dt>Expression model</dt><dd>{monitoring.expressionModelStatus}</dd></div>
+        <div><dt>68-point landmark model</dt><dd>{monitoring.landmarkModelStatus}</dd></div>
+        <div><dt>Camera</dt><dd>{monitoring.cameraStatus}</dd></div>
+      </dl>
+      {monitoring.error && <div className="monitoring-notice" role="status">{monitoring.error}{(monitoring.modelStatus === "failed" || monitoring.landmarkModelStatus === "failed") && <button onClick={monitoring.retry}>Retry model loading</button>}</div>}
+      {monitoring.landmarkError && <div className="monitoring-notice" role="status">{monitoring.landmarkError}{monitoring.landmarkModelStatus === "failed" && <button onClick={monitoring.retry}>Retry landmark loading</button>}</div>}
       {monitoring.monitoringStatus === "no-face" && <p role="status">{MONITORING_MESSAGES.noFace}</p>}
       {monitoring.monitoringStatus === "multiple-faces" && <p role="status">{MONITORING_MESSAGES.multipleFaces}</p>}
       {monitoring.monitoringStatus === "uncertain" && <p role="status">{MONITORING_MESSAGES.uncertain}</p>}
       {monitoring.monitoringStatus === "paused" && <p role="status">{MONITORING_MESSAGES.paused}</p>}
       <div className="camera-stage">
         <video ref={videoRef} autoPlay muted playsInline className="camera-preview mirrored" aria-label="Local camera preview" />
-        {monitoring.box && monitoring.frameSize && <div className="face-box" style={{
-          left: `${(monitoring.frameSize.width - monitoring.box.x - monitoring.box.width) / monitoring.frameSize.width * 100}%`,
-          top: `${monitoring.box.y / monitoring.frameSize.height * 100}%`,
-          width: `${monitoring.box.width / monitoring.frameSize.width * 100}%`,
-          height: `${monitoring.box.height / monitoring.frameSize.height * 100}%`,
-        }} aria-hidden="true" />}
+        {monitoring.frameSize && <svg className="camera-overlay" viewBox={`0 0 ${monitoring.frameSize.width} ${monitoring.frameSize.height}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          {monitoring.box && <rect {...mirrorFaceBox(monitoring.box, monitoring.frameSize.width)} />}
+          {showLandmarkOverlay && Object.values(monitoring.landmarks ?? {}).flat().map((point, index) => {
+            const mirrored = mirrorLandmarkPoint(point, monitoring.frameSize.width);
+            return <circle key={`${index}-${point.x}-${point.y}`} cx={mirrored.x} cy={mirrored.y} r={Math.max(2, monitoring.frameSize.width / 320)} />;
+          })}
+        </svg>}
       </div>
+      <label className="overlay-toggle"><input type="checkbox" checked={showLandmarkOverlay} disabled={!monitoring.landmarks || !monitoringActive} onChange={(event) => setShowLandmarkOverlay(event.target.checked)} /> Show 68-point landmark overlay</label>
       <dl className="monitoring-stats">
         <div><dt>Camera status</dt><dd>{monitoring.cameraStatus}</dd></div>
         <div><dt>Face status</dt><dd>{monitoring.faceCount === null ? "Waiting" : monitoring.faceCount === 0 ? "No face detected" : monitoring.faceCount > 1 ? `Multiple faces (${monitoring.faceCount})` : "One face detected"}</dd></div>
@@ -154,7 +170,7 @@ export default function CameraEmotion() {
         <div><dt>Monitoring coverage</dt><dd>{elapsed ? `${((sessionStats?.monitoredMs ?? 0) / elapsed * 100).toFixed(1)}%` : "0.0%"}</dd></div>
         <div><dt>Expression observations</dt><dd>{sessionStats?.validExpressionObservations ?? 0}</dd></div>
       </dl></article>
-      <article className="content-card"><h2>Monitoring quality</h2><p>{monitoring.qualityStatus}</p><p>Face absence, reading, or looking away is not labeled as distraction.</p><p>68-point landmarks are unavailable because the repository does not include landmark model files.</p></article>
+      <article className="content-card"><h2>Monitoring quality</h2><p>{monitoring.qualityStatus}</p><p>Face absence, reading, or looking away is not labeled as distraction.</p><p>Landmark readiness: {monitoring.landmarkModelStatus}.</p></article>
     </section>}
     {!active && session.status === "idle" && <p className="privacy-note">The camera is off. Start a session first; camera monitoring still requires separate consent.</p>}
     <SessionSummary summary={summary} cameraUsed={cameraWasUsed} />

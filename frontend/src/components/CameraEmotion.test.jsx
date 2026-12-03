@@ -2,10 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CameraEmotion from './CameraEmotion';
 import { AuthProvider } from '../context/AuthContext';
+import api from '../services/api';
 
-const { loadDetector, loadExpressions, detectAllFaces } = vi.hoisted(() => ({
+const { loadDetector, loadExpressions, loadLandmarks, detectAllFaces } = vi.hoisted(() => ({
   loadDetector: vi.fn().mockResolvedValue(undefined),
   loadExpressions: vi.fn().mockResolvedValue(undefined),
+  loadLandmarks: vi.fn().mockImplementation(async () => { return undefined; }),
   detectAllFaces: vi.fn(),
 }));
 
@@ -13,7 +15,7 @@ vi.mock('face-api.js', () => ({
   nets: {
     tinyFaceDetector: { isLoaded: true, loadFromUri: loadDetector },
     faceExpressionNet: { isLoaded: true, loadFromUri: loadExpressions },
-    faceLandmark68Net: { isLoaded: false, loadFromUri: vi.fn() },
+    faceLandmark68Net: { isLoaded: false, loadFromUri: loadLandmarks },
   },
   TinyFaceDetectorOptions: vi.fn(),
   detectAllFaces,
@@ -47,11 +49,13 @@ describe('Focus workspace monitoring privacy lifecycle', () => {
     const getUserMedia = vi.fn().mockResolvedValue(stream);
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const post = vi.spyOn(api, 'post');
     const { unmount } = renderFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Start Session' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
     expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({ audio: false, video: expect.any(Object) }));
+    expect(post).not.toHaveBeenCalled();
     unmount();
     expect(stop).toHaveBeenCalledOnce();
   });
@@ -64,5 +68,51 @@ describe('Focus workspace monitoring privacy lifecycle', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
     expect(await screen.findByText(/camera permission was denied/i)).toBeInTheDocument();
     expect(screen.getByText(/camera-free session/i)).toBeInTheDocument();
+  });
+
+  it('stops camera tracks when a session is paused or completed', async () => {
+    const stop = vi.fn();
+    const track = { stop, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const stream = { active: true, getTracks: () => [track] };
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { unmount } = renderFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Session' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('button', { name: 'Pause Session' }));
+    await waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('button', { name: 'Resume Session' }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'End Session' }));
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+    unmount();
+  });
+
+  it('stops camera tracks on logout and when the tab becomes hidden', async () => {
+    const stop = vi.fn();
+    const track = { stop, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const stream = { active: true, getTracks: () => [track] };
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { unmount } = renderFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Session' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i })).not.toBeChecked();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    window.dispatchEvent(new Event('auth:logout'));
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+    unmount();
   });
 });

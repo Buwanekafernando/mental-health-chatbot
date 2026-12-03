@@ -1,48 +1,60 @@
 import * as faceapi from "face-api.js";
 
 const MODEL_URL = `${import.meta.env.BASE_URL}models`;
-let state = "idle";
-let loadingPromise = null;
-let failure = null;
+const modelStates = { detector: "idle", expressions: "idle", landmarks: "idle" };
+const modelErrors = { detector: null, expressions: null, landmarks: null };
+const promises = { detector: null, expressions: null, landmarks: null };
+const nets = {
+  detector: faceapi.nets.tinyFaceDetector,
+  expressions: faceapi.nets.faceExpressionNet,
+  landmarks: faceapi.nets.faceLandmark68Net,
+};
 
-export const getFaceModelState = () => ({ state, error: failure });
+export const getFaceModelState = () => ({
+  ...modelStates,
+  errors: { ...modelErrors },
+  coreReady: modelStates.detector === "ready" && modelStates.expressions === "ready",
+  landmarksAvailable: modelStates.landmarks === "ready",
+});
 
-export function loadFaceModels({ includeLandmarks = false, retry = false } = {}) {
-  if (state === "ready" && (!includeLandmarks || faceapi.nets.faceLandmark68Net.isLoaded)) {
-    return Promise.resolve({ landmarksAvailable: Boolean(faceapi.nets.faceLandmark68Net.isLoaded) });
+function loadOne(key, retry) {
+  const net = nets[key];
+  if (net.isLoaded) {
+    modelStates[key] = "ready";
+    modelErrors[key] = null;
+    return Promise.resolve();
   }
-  if (loadingPromise) return loadingPromise;
-  if (state === "failed" && !retry) return Promise.reject(failure);
+  if (promises[key]) return promises[key];
+  if (modelStates[key] === "failed" && !retry) return Promise.reject(modelErrors[key]);
 
-  state = "loading";
-  failure = null;
-  loadingPromise = (async () => {
-    try {
-      const tasks = [];
-      if (!faceapi.nets.tinyFaceDetector.isLoaded) tasks.push(faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL));
-      if (!faceapi.nets.faceExpressionNet.isLoaded) tasks.push(faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL));
-      if (includeLandmarks && !faceapi.nets.faceLandmark68Net.isLoaded) {
-        tasks.push(faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL));
-      }
-      await Promise.all(tasks);
-      if (!faceapi.nets.tinyFaceDetector.isLoaded || !faceapi.nets.faceExpressionNet.isLoaded) {
-        throw new Error("Required face monitoring model files are missing or incomplete.");
-      }
-      state = "ready";
-      return { landmarksAvailable: Boolean(faceapi.nets.faceLandmark68Net.isLoaded) };
-    } catch {
-      state = "failed";
-      failure = new Error("Face models could not be loaded. Check that the local model files are available, then retry.");
-      throw failure;
-    } finally {
-      loadingPromise = null;
-    }
-  })();
-  return loadingPromise;
+  modelStates[key] = "loading";
+  modelErrors[key] = null;
+  promises[key] = net.loadFromUri(MODEL_URL).then(() => {
+    if (!net.isLoaded) throw new Error("Model initialization did not complete.");
+    modelStates[key] = "ready";
+  }).catch(() => {
+    modelStates[key] = "failed";
+    modelErrors[key] = new Error(`${key === "landmarks" ? "Landmark" : key === "detector" ? "Face detector" : "Expression"} model could not be loaded from local assets.`);
+    throw modelErrors[key];
+  }).finally(() => { promises[key] = null; });
+  return promises[key];
+}
+
+export async function loadFaceModels({ includeLandmarks = true, retry = false } = {}) {
+  await Promise.all([
+    loadOne("detector", retry),
+    loadOne("expressions", retry),
+  ]);
+  if (includeLandmarks) {
+    try { await loadOne("landmarks", retry); } catch { /* Preserve expression-only monitoring when landmarks are unavailable. */ }
+  }
+  return getFaceModelState();
 }
 
 export const __resetFaceModelServiceForTests = () => {
-  state = "idle";
-  loadingPromise = null;
-  failure = null;
+  for (const key of Object.keys(modelStates)) {
+    modelStates[key] = "idle";
+    modelErrors[key] = null;
+    promises[key] = null;
+  }
 };

@@ -54,7 +54,11 @@
 .camera-stage { position: relative; width: min(560px, 100%); aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: #162b25; }
 .camera-stage .camera-preview { display: block; width: 100%; height: 100%; max-width: none; border-radius: 0; object-fit: cover; }
 .mirrored { transform: scaleX(-1); }
-.face-box { position: absolute; border: 2px solid #6df0b7; border-radius: 8px; pointer-events: none; }
+.camera-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.camera-overlay rect { fill: none; stroke: #6df0b7; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.camera-overlay circle { fill: #68e7ae; stroke: #143c2e; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.overlay-toggle { display: inline-flex; align-items: center; gap: 8px; color: #53625e; }
+.overlay-toggle input { accent-color: #34745f; }
 .monitoring-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; margin: 0; }
 .monitoring-stats > div { padding: 12px; border-radius: 9px; background: #f4f8f6; }
 .monitoring-stats dt { color: #687672; font-size: .82rem; }

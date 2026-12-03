@@ -17,12 +17,49 @@ describe('face detection result validation', () => {
     expect(await detectFaces({ readyState: 0 })).toMatchObject({ status: 'waiting', faceCount: 0 });
   });
 
+  it('accepts loaded local image and canvas sources with their actual dimensions', async () => {
+    const canvas = { width: 640, height: 480 };
+    detectAllFaces.mockReturnValueOnce({ withFaceExpressions: async () => [] });
+    expect(await detectFaces(canvas)).toMatchObject({ status: 'no-face', faceCount: 0 });
+    expect(detectAllFaces).toHaveBeenCalledWith(canvas, expect.anything());
+    expect(await detectFaces({ naturalWidth: 0, naturalHeight: 0 })).toMatchObject({ status: 'waiting' });
+  });
+
   it('handles no-face and multiple-face results without expression observations', async () => {
     const video = { readyState: 2, videoWidth: 640, videoHeight: 480 };
     detectAllFaces.mockReturnValueOnce({ withFaceExpressions: async () => [] });
     expect(await detectFaces(video)).toMatchObject({ status: 'no-face', faceCount: 0 });
     detectAllFaces.mockReturnValueOnce({ withFaceExpressions: async () => [detection(), detection()] });
     expect(await detectFaces(video)).toMatchObject({ status: 'multiple-faces', faceCount: 2, observations: [] });
+  });
+
+  it('uses one chained face-api task for landmarks and expressions', async () => {
+    const video = { readyState: 2, videoWidth: 640, videoHeight: 480 };
+    const points = Array.from({ length: 68 }, (_, index) => ({ x: index + 1, y: index + 2 }));
+    const landmarks = { positions: points, getJawOutline: () => points.slice(0, 17), getLeftEyeBrow: () => points.slice(17, 22), getRightEyeBrow: () => points.slice(22, 27), getLeftEye: () => points.slice(36, 42), getRightEye: () => points.slice(42, 48), getMouth: () => points.slice(48), getNose: () => points.slice(27, 36) };
+    const expressionTask = { withFaceExpressions: vi.fn().mockResolvedValue([{ ...detection(), landmarks }]) };
+    const detectionTask = { withFaceLandmarks: vi.fn().mockReturnValue(expressionTask), withFaceExpressions: vi.fn() };
+    detectAllFaces.mockReturnValueOnce(detectionTask);
+    const result = await detectFaces(video, { includeLandmarks: true });
+    expect(detectionTask.withFaceLandmarks).toHaveBeenCalledWith(false);
+    expect(expressionTask.withFaceExpressions).toHaveBeenCalledOnce();
+    expect(detectAllFaces).toHaveBeenCalledOnce();
+    expect(result.landmarks.leftEye).toHaveLength(6);
+    expect(result.landmarks.rightEye).toHaveLength(6);
+    expect(result.landmarks.mouth).toHaveLength(20);
+    expect(result.landmarks.leftEyebrow).toHaveLength(5);
+  });
+
+  it('falls back to expression-only detection if landmark inference throws', async () => {
+    const video = { readyState: 2, videoWidth: 640, videoHeight: 480 };
+    detectAllFaces
+      .mockReturnValueOnce({ withFaceLandmarks: () => { throw new Error('landmark failure'); } })
+      .mockReturnValueOnce({ withFaceExpressions: async () => [detection()] });
+    const result = await detectFaces(video, { includeLandmarks: true });
+    expect(result.status).toBe('face-detected');
+    expect(result.candidateExpression).toBe('happy');
+    expect(result.landmarks).toBeNull();
+    expect(result.landmarkError).toMatch(/expression monitoring remains available/i);
   });
 
   it('filters low-confidence faces and returns canonical expression probabilities', async () => {
@@ -38,9 +75,10 @@ describe('face detection result validation', () => {
   });
 
   it('extracts reusable 68 point landmark groups only when present', () => {
-    const points = Array.from({ length: 68 }, (_, index) => index);
-    const landmarks = { positions: points, getJawOutline: () => points.slice(0, 17), getLeftEye: () => points.slice(36, 42), getRightEye: () => points.slice(42, 48), getMouth: () => points.slice(48), getNose: () => points.slice(27, 36) };
-    expect(extractLandmarkGroups(landmarks)).toMatchObject({ jaw: points.slice(0, 17), leftEye: points.slice(36, 42), rightEye: points.slice(42, 48) });
+    const points = Array.from({ length: 68 }, (_, index) => ({ x: index + 1, y: index + 2 }));
+    const landmarks = { positions: points, getJawOutline: () => points.slice(0, 17), getLeftEyeBrow: () => points.slice(17, 22), getRightEyeBrow: () => points.slice(22, 27), getLeftEye: () => points.slice(36, 42), getRightEye: () => points.slice(42, 48), getMouth: () => points.slice(48), getNose: () => points.slice(27, 36) };
+    expect(extractLandmarkGroups(landmarks)).toMatchObject({ jaw: points.slice(0, 17), leftEye: points.slice(36, 42), rightEye: points.slice(42, 48), mouth: points.slice(48) });
     expect(extractLandmarkGroups({ positions: [] })).toBeNull();
+    expect(extractLandmarkGroups({ ...landmarks, getMouth: () => [{ x: NaN, y: 0 }] })).toBeNull();
   });
 });

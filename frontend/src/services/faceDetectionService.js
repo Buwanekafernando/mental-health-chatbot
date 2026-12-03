@@ -3,23 +3,50 @@ import { EXPRESSION_LABELS, MONITORING_THRESHOLDS } from "../config/monitoringCo
 
 export function extractLandmarkGroups(landmarks) {
   if (!landmarks || landmarks.positions?.length !== 68) return null;
-  return {
-    jaw: landmarks.getJawOutline(),
-    leftEye: landmarks.getLeftEye(),
-    rightEye: landmarks.getRightEye(),
-    mouth: landmarks.getMouth(),
-    nose: landmarks.getNose(),
-  };
+  try {
+    const groups = {
+      jaw: landmarks.getJawOutline(),
+      leftEyebrow: landmarks.getLeftEyeBrow(),
+      rightEyebrow: landmarks.getRightEyeBrow(),
+      leftEye: landmarks.getLeftEye(),
+      rightEye: landmarks.getRightEye(),
+      mouth: landmarks.getMouth(),
+      nose: landmarks.getNose(),
+    };
+    const expected = { jaw: 17, leftEyebrow: 5, rightEyebrow: 5, leftEye: 6, rightEye: 6, mouth: 20, nose: 9 };
+    return Object.entries(expected).every(([key, length]) => Array.isArray(groups[key])
+      && groups[key].length === length
+      && groups[key].every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y))) ? groups : null;
+  } catch {
+    return null;
+  }
 }
 
-export async function detectFaces(video, { includeLandmarks = false, now = Date.now() } = {}) {
-  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+export function getInputDimensions(input) {
+  const width = input?.videoWidth || input?.naturalWidth || input?.width || 0;
+  const height = input?.videoHeight || input?.naturalHeight || input?.height || 0;
+  const isVideo = typeof input?.videoWidth === "number";
+  const ready = !isVideo || input.readyState >= 2;
+  return ready && width > 0 && height > 0 ? { width, height } : null;
+}
+
+export async function detectFaces(input, { includeLandmarks = false, now = Date.now() } = {}) {
+  const frameSize = getInputDimensions(input);
+  if (!frameSize) {
     return { status: "waiting", faceCount: 0, observations: [], timestamp: now };
   }
-  const detectionTask = faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.1 }));
-  const detections = includeLandmarks
-    ? await detectionTask.withFaceLandmarks(false).withFaceExpressions()
-    : await detectionTask.withFaceExpressions();
+  let landmarkPipelineFailed = false;
+  let detectionTask = faceapi.detectAllFaces(input, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.1 }));
+  let detections;
+  if (includeLandmarks) {
+    try {
+      detections = await detectionTask.withFaceLandmarks(false).withFaceExpressions();
+    } catch {
+      landmarkPipelineFailed = true;
+      detectionTask = faceapi.detectAllFaces(input, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.1 }));
+      detections = await detectionTask.withFaceExpressions();
+    }
+  } else detections = await detectionTask.withFaceExpressions();
 
   if (!Array.isArray(detections)) throw new Error("Face detection returned an invalid result.");
   if (!detections.length) return { status: "no-face", faceCount: 0, observations: [], timestamp: now };
@@ -37,14 +64,18 @@ export async function detectFaces(video, { includeLandmarks = false, now = Date.
   const candidate = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0];
   const expressionConfidence = candidate?.[1] ?? null;
   const box = face.detection?.box ?? null;
-  const quality = assessFrameQuality(video, box);
+  const quality = assessFrameQuality(frameSize, box);
+  const landmarkGroups = extractLandmarkGroups(face.landmarks);
   return {
     status: quality.status,
     faceCount: 1,
     detectionConfidence,
     box,
-    frameSize: { width: video.videoWidth, height: video.videoHeight },
-    landmarks: extractLandmarkGroups(face.landmarks),
+    frameSize,
+    landmarks: landmarkGroups,
+    landmarkError: landmarkPipelineFailed || (includeLandmarks && !landmarkGroups)
+      ? "The landmark model did not return valid 68-point coordinates. Expression monitoring remains available."
+      : null,
     timestamp: now,
     quality: quality.quality,
     candidateExpression: candidate?.[0] ?? null,
@@ -73,11 +104,11 @@ export function normalizeProbabilities(input) {
   return result;
 }
 
-function assessFrameQuality(video, box) {
-  if (!box || !Number.isFinite(box.width) || box.width < video.videoWidth * 0.08) {
+function assessFrameQuality(frameSize, box) {
+  if (!box || !Number.isFinite(box.width) || box.width < frameSize.width * 0.08) {
     return { status: "uncertain", quality: "face-too-small" };
   }
-  if (box.x < 0 || box.y < 0 || box.x + box.width > video.videoWidth || box.y + box.height > video.videoHeight) {
+  if (box.x < 0 || box.y < 0 || box.x + box.width > frameSize.width || box.y + box.height > frameSize.height) {
     return { status: "uncertain", quality: "face-partially-outside-frame" };
   }
   return { status: "face-detected", quality: "usable" };
