@@ -76,6 +76,18 @@ The benchmark compares detector-only, detector plus landmarks, and detector plus
 
 The development-only harness also offers **Run synthetic open and sustained-closure scenario**. It reports synthetic EAR, calibration, sampling frequency, and state-machine event output. Those generated coordinates are mocked and do not verify face-api.js accuracy or real-world performance. MongoDB connectivity, JWT configuration, live backend verification, actual target-device performance, webcam acceptance, and model-weight redistribution licensing remain deferred.
 
+### Focus sessions and timer behavior (Phase 6)
+
+Focus Workspace provides Quick Focus (15 minute focus / 5 minute break), Pomodoro (25/5), Extended Focus (50/10), Deep Study (90/15), a custom countdown, and a stopwatch. Custom countdown limits are 5–120 minutes for focus, 1–30 minutes for short breaks, 5–60 minutes for long breaks, and 1–12 cycles. Session title/subject are optional. Break transitions can be manual; automatic break and next-focus transitions are opt-in.
+
+Session state is managed above route pages. Navigating to another page does not discard the timer, but leaving Focus Workspace stops its camera. Returning requires fresh camera consent. Hiding the browser tab pauses active focus/break timing; use Resume when visible again. A scheduler gap over five seconds also auto-pauses to avoid counting suspended browser time. Timing is derived from monotonic elapsed time. State, history (up to 100 entries), goal preferences, and notification settings are memory-only and clear on reload, logout, or expired authentication.
+
+The Dashboard has optional temporary 30, 60, 120, or 180 minute daily study goals. Session summaries report timer time and aggregate monitoring counts only. They are not focus/learning scores. No facial data is kept in history, browser storage, or the backend. Focus-session reminders use the existing Phase 5 NotificationManager. Completion sounds default off, and require the timer-sound preference plus an explicit **Enable audible alerts** action to unlock browser audio. Task management and database persistence are not part of Phase 6.
+
+For Phase 10 manual browser acceptance, exercise presets/custom bounds and stopwatch; start/pause/resume; take, complete, and skip breaks; finish early and cancel; opt into automatic transitions; navigate away and back; hide and restore the tab; reload/log out to confirm temporary data clears; reach a daily goal once; test sound enabled/disabled; and verify camera tracks stop on pause, break, navigation, hidden tab, and completion while consent never resumes automatically.
+
+The development-only page at `http://localhost:5173/devtools/landmark-model-check.html` includes **Run synthetic focus timer, pause/resume, completion, and cancellation scenarios**. It drives the real controller with fake timestamps and makes no camera, account, backend, or database calls. This page is excluded from production builds.
+
 ### Smart notifications and rule-based recommendations (Phase 5)
 
 The authenticated app shell provides one in-memory notification provider, bell/center, unread count, category filter, and non-intrusive toast. The pure `RecommendationEngine` accepts typed application events, strips unapproved metadata, applies deterministic rules and cooldowns, and emits notifications. `NotificationManager` owns session-active time, scheduling, deduplication, priorities, expiry, snoozing, dismissal, feedback, and the 100-item bound. No database, browser storage, paid API, or AI service is used.

@@ -15,6 +15,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES = Object.freeze({
   monitoringQuality: true,
   wellbeingPrompts: true,
   drowsinessAudioAllowed: true,
+  timerSoundsAllowed: false,
   audioVolume: 0.12,
   snoozeMinutes: 5,
 });
@@ -29,6 +30,9 @@ export const NOTIFICATION_RULES = Object.freeze({
   stretching: { category: "stretching", priority: "low", cooldownMs: 50 * 60_000 },
   wellbeing: { category: "wellbeing", priority: "low", cooldownMs: 60_000 },
   sessionCompleted: { category: "session-progress", priority: "low", cooldownMs: 0 },
+  focusIntervalCompleted: { category: "session-progress", priority: "medium", cooldownMs: 0 },
+  breakCompleted: { category: "session-progress", priority: "low", cooldownMs: 0 },
+  studyGoalReached: { category: "study-goal", priority: "low", cooldownMs: 0 },
 });
 
 export const RECOMMENDATION_MESSAGES = Object.freeze({
@@ -42,6 +46,9 @@ export const RECOMMENDATION_MESSAGES = Object.freeze({
   monitoringQuality: { title: "Monitoring unavailable", message: "Eye monitoring is temporarily unavailable. Adjust your camera position or lighting if you want to continue monitoring. Camera-free study is also available." },
   wellbeing: { title: "Thanks for checking in", message: "Your check-in is optional. Take a moment at your own pace." },
   sessionCompleted: { title: "Session complete", message: "Your study session has ended. Take a break before your next session if you need one." },
+  focusIntervalCompleted: { title: "Focus interval complete", message: "Your planned focus interval is complete. Take a break or continue when you are ready." },
+  breakCompleted: { title: "Break complete", message: "Your break has ended. Continue to another focus interval when you are ready." },
+  studyGoalReached: { title: "Daily study goal reached", message: "You have reached your temporary recorded study-time goal for today." },
 });
 
 export const FUTURE_EVENT_TYPES = Object.freeze([

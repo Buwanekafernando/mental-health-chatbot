@@ -4,7 +4,8 @@ const toggles = [
   ["enabled", "Enable notifications"], ["drowsiness", "Drowsiness notifications"], ["breakReminders", "Study break reminders"],
   ["hydration", "Hydration reminders"], ["eyeRelaxation", "Eye relaxation reminders"], ["stretching", "Stretch reminders"],
   ["monitoringQuality", "Monitoring quality guidance"], ["wellbeingPrompts", "Optional well-being prompts"],
-  ["drowsinessAudioAllowed", "Allow audible drowsiness alerts (still requires in-session enable)"]
+  ["drowsinessAudioAllowed", "Allow audible drowsiness alerts (still requires in-session enable)"],
+  ["timerSoundsAllowed", "Allow focus timer completion sounds"]
 ];
 const intervalOptions = [
   ["breakIntervalMinutes", "Study break interval (minutes)", [15, 25, 30, 50]],

@@ -9,6 +9,8 @@ import { runSequentialBenchmark } from "../src/utils/inferenceBenchmark.js";
 import { mirrorFaceBox, mirrorLandmarkPoint } from "../src/utils/landmarkOverlay.js";
 import { buildEyeCalibration } from "../src/utils/calibrationUtils.js";
 import { NotificationManager } from "../src/services/notificationManager.js";
+import { DEFAULT_SESSION_CONFIG } from "../src/config/timerPresets.js";
+import { StudySessionController } from "../src/services/sessionController.js";
 
 const GROUP_COUNTS = { jaw: 17, leftEyebrow: 5, rightEyebrow: 5, nose: 9, leftEye: 6, rightEye: 6, mouth: 20 };
 const COLORS = { jaw: "#64748b", leftEyebrow: "#a855f7", rightEyebrow: "#c026d3", nose: "#f59e0b", leftEye: "#0ea5e9", rightEye: "#22c55e", mouth: "#f97316" };
@@ -81,6 +83,23 @@ function runSyntheticNotificationScenario() {
   return { syntheticOnly: true, cameraUsed: false, databaseUsed: false, duplicateSuppressed, notificationCount: snapshot.notifications.length, notifications: snapshot.notifications.map(({ category, priority, title, snoozedUntil, dismissed, audioPlaybackStatus, feedback }) => ({ category, priority, title, snoozedUntil, dismissed, audioPlaybackStatus, feedback: feedback?.reason ?? null })), completionIncludedAfterFinish: manager.snapshot().notifications.some((item) => item.title === "Session complete") };
 }
 
+function runSyntheticSessionScenario() {
+  let mono = 0; let wall = 1_800_000_000_000;
+  const create = () => new StudySessionController({ clock: { monoNow: () => mono, wallNow: () => wall } });
+  const tick = (engine, seconds) => { for (let i = 0; i < seconds; i += 1) { mono += 1000; wall += 1000; engine.tick(); } };
+  const completion = create();
+  completion.start({ ...DEFAULT_SESSION_CONFIG, mode: "custom", focusSeconds: 300, focusCycles: 1, cameraPreference: false });
+  tick(completion, 300);
+  const completed = completion.snapshot();
+  const pauseResume = create();
+  pauseResume.start({ ...DEFAULT_SESSION_CONFIG, mode: "stopwatch" });
+  tick(pauseResume, 12); pauseResume.pause(); mono += 30_000; wall += 30_000; pauseResume.resume(); tick(pauseResume, 8);
+  const paused = pauseResume.snapshot();
+  const cancel = create(); cancel.start({ ...DEFAULT_SESSION_CONFIG, mode: "stopwatch" }); tick(cancel, 3); cancel.cancel();
+  const cancelled = cancel.snapshot();
+  return { syntheticOnly: true, cameraUsed: false, databaseUsed: false, completion: { phase: completed.phase, activeFocusSeconds: completed.record.active_focus_seconds, completedCycles: completed.record.completed_focus_cycles, status: completed.record.status }, pauseResume: { phase: paused.phase, activeFocusSeconds: paused.record.active_focus_seconds, pausedSeconds: paused.record.paused_seconds }, cancel: { phase: cancelled.phase, status: cancelled.record.status, activeFocusSeconds: cancelled.record.active_focus_seconds }, duplicateCompletionSuppressed: completion.drainEvents().filter((event) => event.type === "FOCUS_INTERVAL_COMPLETED").length === 1, cameraPreferenceDidNotGrantConsent: completed.record.camera_enabled === false };
+}
+
 export function Overlay({ result, width, height, mirrored, mode }) {
   if (!result || result.faceCount !== 1 || !width || !height) return null;
   const box = result.box ? (mirrored ? mirrorFaceBox(result.box, width) : result.box) : null;
@@ -121,6 +140,7 @@ export function FocusMindDiagnostic() {
   const [benchmarkProgress, setBenchmarkProgress] = useState("");
   const [diagnosticError, setDiagnosticError] = useState("");
   const [syntheticResult, setSyntheticResult] = useState(null);
+  const [sessionScenario, setSessionScenario] = useState(null);
   const [notificationScenario, setNotificationScenario] = useState(null);
   const [imageMirrored, setImageMirrored] = useState(false);
 
@@ -320,6 +340,8 @@ export function FocusMindDiagnostic() {
       <h2>Phase 5 notification scenarios</h2>
       <p>These are synthetic application events and mocked timestamps. No camera, user account, backend, database, or real study history is used.</p>
       <button onClick={() => setNotificationScenario(runSyntheticNotificationScenario())}>Run synthetic reminder, drowsiness, duplicate, snooze, recovery, feedback, and completion scenarios</button>
+      <button onClick={() => setSessionScenario(runSyntheticSessionScenario())}>Run synthetic focus timer, pause/resume, completion, and cancellation scenarios</button>
+      {sessionScenario && <section><h2>Phase 6 timer controller scenarios</h2><p>Synthetic controller/time values only; no camera, account, backend, or database.</p><pre>{JSON.stringify(sessionScenario, null, 2)}</pre></section>}
       {notificationScenario && <pre>{JSON.stringify(notificationScenario, null, 2)}</pre>}
     </section>
     <section>

@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import AuthContext from "../context/AuthContext";
 import { EXPRESSION_LABELS, MONITORING_MESSAGES } from "../config/monitoringConfig";
-import useMonitoringSession from "../hooks/useMonitoringSession";
+import useStudySession from "../hooks/useStudySession";
 import useFaceMonitoring from "../hooks/useFaceMonitoring";
 import useDrowsinessMonitoring from "../hooks/useDrowsinessMonitoring";
 import useEyeCalibration from "../hooks/useEyeCalibration";
@@ -10,6 +11,7 @@ import { DROWSINESS_CONFIG, DROWSINESS_MESSAGES } from "../config/drowsinessConf
 import { createSessionStatistics, applyStatisticsTick, addExpressionObservation } from "../utils/monitoringStatistics";
 import { mirrorFaceBox, mirrorLandmarkPoint } from "../utils/landmarkOverlay";
 import useNotifications from "../hooks/useNotifications";
+import { DEFAULT_SESSION_CONFIG, TIMER_PRESETS, validateSessionConfig } from "../config/timerPresets";
 
 const displayTime = (milliseconds = 0) => {
   const seconds = Math.floor(milliseconds / 1000);
@@ -50,19 +52,27 @@ function SessionSummary({ summary, cameraUsed }) {
 export default function CameraEmotion() {
   const user = useContext(AuthContext)?.user ?? null;
   const recommendations = useNotifications();
-  const { ingest: ingestRecommendation, reportAudio: reportRecommendationAudio, updateMonitoring: updateMonitoringRecommendation, finishSession: finishRecommendationSession } = recommendations;
+  const { ingest: ingestRecommendation, reportAudio: reportRecommendationAudio, updateMonitoring: updateMonitoringRecommendation } = recommendations;
   const notificationsEnabled = recommendations.preferences.enabled && recommendations.preferences.drowsiness;
-  const [cameraConsent, setCameraConsent] = useState(false);
+  const [cameraConsentEpoch, setCameraConsentEpoch] = useState(null);
   const [stats, setStats] = useState(null);
   const [cameraWasUsed, setCameraWasUsed] = useState(false);
   const [showLandmarkOverlay, setShowLandmarkOverlay] = useState(false);
-  const [now, setNow] = useState(0);
   const [currentAlert, setCurrentAlert] = useState(null);
+  const [timerConfig, setTimerConfig] = useState({ ...DEFAULT_SESSION_CONFIG });
   const stopMonitoringRef = useRef(() => {});
-  const stopMonitoring = useCallback(() => stopMonitoringRef.current(), []);
-  const requireResume = useCallback(() => { setCameraConsent(false); setShowLandmarkOverlay(false); }, []);
-  const { session, start, pause, resume, finish } = useMonitoringSession({ onStopMonitoring: stopMonitoring });
-  const active = session.status === "active";
+  const requireResume = useCallback(() => { setCameraConsentEpoch(null); setShowLandmarkOverlay(false); }, []);
+  const study = useStudySession();
+  const phase = study.snapshot.phase;
+  const active = phase === "FOCUS_ACTIVE";
+  const sessionStatus = active ? "active" : phase === "FOCUS_PAUSED" ? "paused" : ["BREAK_ACTIVE", "BREAK_PAUSED", "AWAITING_NEXT_INTERVAL"].includes(phase) ? "break" : phase === "COMPLETED" ? "completed" : phase === "CANCELLED" ? "cancelled" : "idle";
+  const sessionId = study.snapshot.record?.session_id ?? null;
+  const cameraConsent = active && cameraConsentEpoch === study.snapshot.cameraConsentEpoch;
+  const startedAt = study.snapshot.record?.started_at ?? 0;
+  const recordDrowsinessEvent = study.recordDrowsinessEvent;
+  const recordMonitoringObservation = study.recordMonitoringObservation;
+  const recordExpressionObservation = study.recordExpressionObservation;
+  const session = { status: sessionStatus, sessionId, startedAt, stats, summary: stats?.summary ?? null };
   const audioRef = useRef(null);
   const drowsinessRef = useRef(null);
   const handleDrowsinessAlert = useCallback(async (event) => {
@@ -71,7 +81,8 @@ export default function CameraEmotion() {
     const played = await audioRef.current?.play(event.id) ?? false;
     reportRecommendationAudio(event.id, played);
     drowsinessRef.current?.markAlert(event.id, played);
-  }, [ingestRecommendation, reportRecommendationAudio, notificationsEnabled]);
+    recordDrowsinessEvent();
+  }, [ingestRecommendation, reportRecommendationAudio, notificationsEnabled, recordDrowsinessEvent]);
   const calibration = useEyeCalibration({ sessionId: session.sessionId, sessionActive: active, cameraEnabled: cameraConsent });
   const drowsiness = useDrowsinessMonitoring({
     sessionId: session.sessionId,
@@ -84,9 +95,10 @@ export default function CameraEmotion() {
   const observeCalibration = calibration.observe;
   const observeDrowsiness = drowsiness.observe;
   const observeLandmarks = useCallback((result, metadata) => {
+    recordMonitoringObservation(result, { cameraConsented: cameraConsent });
     observeCalibration(result, metadata);
     observeDrowsiness(result, metadata);
-  }, [observeCalibration, observeDrowsiness]);
+  }, [observeCalibration, observeDrowsiness, recordMonitoringObservation, cameraConsent]);
   // The always-available lifecycle controller stops camera tracks on finish/logout.
   const cameraHook = useFaceMonitoring({
     sessionId: session.sessionId,
@@ -94,12 +106,18 @@ export default function CameraEmotion() {
     cameraConsent,
     onResumeRequired: requireResume,
     onMonitoringState: (status, timestamp) => setStats((current) => current ? applyStatisticsTick(current, { timestamp, sessionActive: active, cameraActive: cameraConsent && active, monitoringStatus: status }) : current),
-    onExpressionObservation: (expression) => setStats((current) => current ? addExpressionObservation(current, expression) : current),
+    onExpressionObservation: (expression) => { recordExpressionObservation(expression); setStats((current) => current ? addExpressionObservation(current, expression) : current); },
     onLandmarkObservation: observeLandmarks,
   });
   const audio = useAudioAlert({ active: active && cameraConsent && cameraHook.cameraStatus === "active", allowed: recommendations.preferences.enabled && recommendations.preferences.drowsiness && recommendations.preferences.drowsinessAudioAllowed, volume: recommendations.preferences.audioVolume });
   useEffect(() => { audioRef.current = audio; }, [audio]);
   useEffect(() => { stopMonitoringRef.current = cameraHook.stop; }, [cameraHook.stop]);
+  useEffect(() => {
+    const stopForLogout = () => { stopMonitoringRef.current(); setCameraConsentEpoch(null); setShowLandmarkOverlay(false); };
+    window.addEventListener("auth:expired", stopForLogout);
+    window.addEventListener("auth:logout", stopForLogout);
+    return () => { window.removeEventListener("auth:expired", stopForLogout); window.removeEventListener("auth:logout", stopForLogout); };
+  }, []);
   const { videoRef, ...monitoring } = cameraHook;
   const sessionStats = stats ?? session.stats;
   const summary = session.summary;
@@ -111,36 +129,16 @@ export default function CameraEmotion() {
     updateMonitoringRecommendation({ status: qualityStatus, optedIn: cameraConsent, timestamp: Date.now() });
   }, [active, cameraConsent, drowsiness.monitoringAvailability, drowsiness.monitoringQuality, monitoring.monitoringStatus, updateMonitoringRecommendation]);
 
-  useEffect(() => () => finishRecommendationSession("cancelled", Date.now()), [finishRecommendationSession]);
-
-  useEffect(() => {
-    if (active) {
-      const interval = window.setInterval(() => setNow(Date.now()), 1000);
-      return () => window.clearInterval(interval);
-    }
-    return undefined;
-  }, [active]);
-
-  useEffect(() => {
-    const logout = () => finish("cancelled");
-    window.addEventListener("auth:expired", logout);
-    window.addEventListener("auth:logout", logout);
-    return () => {
-      window.removeEventListener("auth:expired", logout);
-      window.removeEventListener("auth:logout", logout);
-    };
-  }, [finish]);
-
-  const begin = () => { setStats(null); setCurrentAlert(null); calibration.reset(); drowsiness.reset(); setCameraWasUsed(false); setCameraConsent(false); setShowLandmarkOverlay(false); setNow(Date.now()); const started = start(); recommendations.startSession(started.sessionId, started.startedAt); };
-  const pauseSession = () => { calibration.cancel("Session paused. Calibration stopped."); drowsiness.pause(); setShowLandmarkOverlay(false); const timestamp = Date.now(); recommendations.pauseSession(timestamp); pause(); };
-  const resumeSession = () => { const timestamp = Date.now(); recommendations.resumeSession(timestamp); resume(); };
+  const begin = (config) => { setStats(null); setCurrentAlert(null); calibration.reset(); drowsiness.reset(); setCameraWasUsed(false); setCameraConsentEpoch(null); setShowLandmarkOverlay(false); if (config) setTimerConfig(validateSessionConfig(config, timerConfig)); study.start(config); };
+  const pauseSession = () => { calibration.cancel("Session paused. Calibration stopped."); drowsiness.pause(); setCameraConsentEpoch(null); setShowLandmarkOverlay(false); study.pause(); };
+  const resumeSession = () => { study.resume(); };
   const grantCameraConsent = (consented) => {
     if (consented && active && !stats) {
       setStats(createSessionStatistics(session.sessionId, Date.now()));
       setCameraWasUsed(true);
     }
     if (!consented) { calibration.cancel("Camera monitoring stopped. Calibration cancelled."); drowsiness.pause(); setShowLandmarkOverlay(false); }
-    setCameraConsent(consented);
+    setCameraConsentEpoch(consented ? study.snapshot.cameraConsentEpoch : null);
   };
   const end = (status = "completed") => {
     calibration.cancel("Session ended. Calibration stopped.");
@@ -155,37 +153,46 @@ export default function CameraEmotion() {
       finalStats.endedAt = endedAt;
       finalStats.drowsiness = drowsinessSummary;
       setStats(finalStats);
-      finish(status, finalStats);
+      status === "cancelled" ? study.cancel() : study.endEarly();
     } else {
       const endedAt = currentTimestamp();
       const baseStats = session.stats ?? createSessionStatistics(session.sessionId, session.startedAt ?? endedAt);
       const finalStats = applyStatisticsTick(baseStats, { timestamp: endedAt, sessionActive: active, cameraActive: false, monitoringStatus: "stopped" });
       finalStats.endedAt = endedAt;
       finalStats.drowsiness = drowsinessSummary;
-      finish(status, finalStats);
+      status === "cancelled" ? study.cancel() : study.endEarly();
     }
-    recommendations.finishSession(status, Date.now());
-    setCameraConsent(false);
+    setCameraConsentEpoch(null);
     setShowLandmarkOverlay(false);
     setCurrentAlert(null);
   };
-  const elapsed = active
-    ? (session.stats?.activeMs ?? 0) + Math.max(0, now - (session.stats?.lastTickAt ?? session.startedAt))
-    : session.stats?.activeMs ?? sessionStats?.activeMs ?? 0;
+  const elapsed = active ? study.snapshot.currentIntervalElapsedMs : (study.snapshot.record?.active_focus_seconds ?? 0) * 1000;
 
   return <div className="page-stack focus-workspace">
     <header className="page-heading"><p className="eyebrow">FOCUSMIND</p><h1>Focus Workspace</h1><p>Start a temporary study session. Camera monitoring is optional and requires separate consent. Processing stays in this browser.</p></header>
     <section className="content-card session-controls" aria-label="Session controls">
-      <div><span className={`session-state state-${session.status}`} aria-live="polite">{session.status}</span><p>Session time: <strong>{displayTime(elapsed)}</strong></p></div>
-      {session.status === "idle" || ["completed", "cancelled"].includes(session.status)
-        ? <button className="primary-link" onClick={begin}>Start Session</button>
-        : <div className="control-actions">
-          {active && <button className="secondary-button" onClick={pauseSession}>Pause Session</button>}
-          {session.status === "paused" && <button className="primary-link" onClick={resumeSession}>Resume Session</button>}
-          <button className="secondary-button" onClick={() => end("completed")}>End Session</button>
-          <button className="secondary-button" onClick={() => end("cancelled")}>Cancel Session</button>
-        </div>}
+      <div><span className={`session-state state-${session.status}`} aria-live="polite">{phase.toLowerCase().replaceAll("_", " ")}</span><p>{study.snapshot.config?.mode === "stopwatch" ? "Focus time" : phase.startsWith("BREAK") ? `${study.snapshot.breakKind ?? "Study"} break remaining` : "Focus remaining"}: <strong>{displayTime(phase === "FOCUS_ACTIVE" && study.snapshot.config?.mode === "stopwatch" ? study.snapshot.stopwatchElapsedMs : study.snapshot.remainingMs ?? elapsed)}</strong></p>
+        {study.snapshot.record && <p>Cycle {Math.min(study.snapshot.record.completed_focus_cycles + (active ? 1 : 0), study.snapshot.record.planned_focus_cycles ?? 1)} of {study.snapshot.record.planned_focus_cycles ?? "∞"} · {study.snapshot.record.session_title}</p>}
+      </div>
+      {["READY", "COMPLETED", "CANCELLED"].includes(phase) && <div className="session-setup">
+        <label>Timer mode <select value={timerConfig.mode} onChange={(event) => { const mode = event.target.value; const next = mode in TIMER_PRESETS ? { ...timerConfig, ...TIMER_PRESETS[mode], mode } : { ...timerConfig, mode }; setTimerConfig(next); }}><option value="quick">Quick Focus</option><option value="pomodoro">Pomodoro</option><option value="extended">Extended Focus</option><option value="deep">Deep Study</option><option value="custom">Custom countdown</option><option value="stopwatch">Stopwatch</option></select></label>
+        <label>Session title <input maxLength="80" value={timerConfig.title} onChange={(event) => setTimerConfig((value) => ({ ...value, title: event.target.value }))} /></label>
+        <label>Subject label (optional) <input maxLength="80" value={timerConfig.subjectLabel} onChange={(event) => setTimerConfig((value) => ({ ...value, subjectLabel: event.target.value }))} /></label>
+        {timerConfig.mode !== "stopwatch" && <div className="timer-config-grid"><label>Focus minutes <input type="number" min="5" max="120" value={Math.round(timerConfig.focusSeconds / 60)} onChange={(event) => setTimerConfig((value) => ({ ...value, focusSeconds: Number(event.target.value) * 60 }))} /></label><label>Short break minutes <input type="number" min="1" max="30" value={Math.round(timerConfig.shortBreakSeconds / 60)} onChange={(event) => setTimerConfig((value) => ({ ...value, shortBreakSeconds: Number(event.target.value) * 60 }))} /></label><label>Long break minutes <input type="number" min="5" max="60" value={Math.round(timerConfig.longBreakSeconds / 60)} onChange={(event) => setTimerConfig((value) => ({ ...value, longBreakSeconds: Number(event.target.value) * 60 }))} /></label><label>Focus cycles <input type="number" min="1" max="12" value={timerConfig.focusCycles} onChange={(event) => setTimerConfig((value) => ({ ...value, focusCycles: Number(event.target.value) }))} /></label><label>Long break every cycles <input type="number" min="1" max="12" value={timerConfig.longBreakEvery} onChange={(event) => setTimerConfig((value) => ({ ...value, longBreakEvery: Number(event.target.value) }))} /></label></div>}
+        <label><input type="checkbox" checked={timerConfig.completionSound} onChange={(event) => setTimerConfig((value) => ({ ...value, completionSound: event.target.checked }))} /> Play timer completion sound (enable audio below first)</label>
+        <label><input type="checkbox" checked={timerConfig.autoBreakStart} onChange={(event) => setTimerConfig((value) => ({ ...value, autoBreakStart: event.target.checked }))} /> Start scheduled breaks automatically</label>
+        <label><input type="checkbox" checked={timerConfig.autoNextFocus} onChange={(event) => setTimerConfig((value) => ({ ...value, autoNextFocus: event.target.checked }))} /> Start next focus interval automatically after breaks</label>
+        <button className="primary-link" onClick={() => begin(timerConfig)}>Start Session</button>
+      </div>}
+      {!["READY", "COMPLETED", "CANCELLED"].includes(phase) && <div className="control-actions">
+        {active && <><button className="secondary-button" onClick={pauseSession}>Pause Session</button><button className="secondary-button" onClick={() => { setCameraConsentEpoch(null); study.takeBreak(); }}>Take Break</button></>}
+        {phase === "FOCUS_PAUSED" || phase === "BREAK_PAUSED" ? <button className="primary-link" onClick={resumeSession}>Resume Session</button> : null}
+        {phase === "AWAITING_NEXT_INTERVAL" && <><button className="primary-link" onClick={() => study.continueNext()}>Continue Focus</button>{study.snapshot.pendingNext?.kind === "scheduled-break" && <button className="secondary-button" onClick={() => study.takeBreak()}>Start Scheduled Break</button>}</>}
+        {phase.startsWith("BREAK") && <button className="secondary-button" onClick={() => study.skipBreak()}>Skip Break</button>}
+        <button className="secondary-button" onClick={() => end("completed")}>End Session</button><button className="secondary-button" onClick={() => end("cancelled")}>Cancel Session</button>
+      </div>}
     </section>
+    {recommendations.preferences.timerSoundsAllowed && <section className="content-card" aria-label="Timer audio"><h2>Timer completion sound</h2>{!recommendations.audioEnabled ? <button className="secondary-button" onClick={recommendations.enableAudio}>Enable timer audio</button> : <p>Audio enabled. Timer completion sounds also need to be selected for this session.</p>}<p role="status">{recommendations.audioStatus}</p></section>}
     {active && <section className="content-card camera-consent">
       <h2>Optional camera monitoring</h2>
       <p>Camera frames are processed locally to estimate face presence and facial expression categories. No image, video, identity profile, or facial data is uploaded. This is not an assessment of concentration or mental health.</p>
@@ -267,10 +274,10 @@ export default function CameraEmotion() {
         <section className="alert-controls" aria-label="Audible alert controls">
           <h3>Moderate audible alerts</h3>
           <p>Alerts are requested only for a validated sustained bilateral eye closure. The visual alert remains available when audio is muted.</p>
-          {!audio.enabled ? <button className="secondary-button" disabled={!recommendations.preferences.drowsinessAudioAllowed} onClick={async () => { await audio.enable(); }}>Enable audible alerts</button> : <><label>Volume <input type="range" min="0" max="0.3" step="0.01" value={audio.volume} onChange={(event) => { audio.setVolume(event.target.value); recommendations.updatePreferences({ audioVolume: Number(event.target.value) }); }} /></label><button className="secondary-button" onClick={audio.test}>Test sound</button><button className="secondary-button" onClick={audio.disable}>Mute alerts</button></>}
+          {!audio.enabled ? <button className="secondary-button" disabled={!recommendations.preferences.drowsinessAudioAllowed} onClick={async () => { await audio.enable(); }}>Enable audible alerts</button> : <><label>Volume <input type="range" min="0" max="0.3" step="0.01" value={audio.volume} onChange={(event) => audio.setVolume(event.target.value)} /></label><button className="secondary-button" onClick={audio.test}>Test sound</button><button className="secondary-button" onClick={audio.disable}>Mute alerts</button></>}
           <p role="status">Audio: {audio.status}. Audible alerts this session: {audio.playedCount}.</p>
         </section>
-        {currentAlert && recommendations.preferences.enabled && recommendations.preferences.drowsiness && <aside className="drowsiness-alert" role="alert"><strong>{currentAlert.repeated ? DROWSINESS_MESSAGES.rest : DROWSINESS_MESSAGES.sustained}</strong><div><button className="secondary-button" onClick={() => { const item = recommendations.notifications.find((notification) => notification.sourceEventId === currentAlert.id); if (item) recommendations.dismiss(item.id); drowsiness.dismissEvent(currentAlert.id); setCurrentAlert(null); }}>Dismiss</button><button className="secondary-button" onClick={() => { const item = recommendations.notifications.find((notification) => notification.sourceEventId === currentAlert.id); if (item) recommendations.reportFeedback(item.id, "not-sleepy"); drowsiness.reportIncorrect(currentAlert.id); setCurrentAlert(null); }}>Report incorrect alert</button></div></aside>}
+        {currentAlert && recommendations.preferences.enabled && recommendations.preferences.drowsiness && <aside className="drowsiness-alert" role="alert"><strong>{currentAlert.repeated ? DROWSINESS_MESSAGES.rest : DROWSINESS_MESSAGES.sustained}</strong><div><button className="secondary-button" onClick={() => { const item = recommendations.notifications.find((notification) => notification.sourceEventId === currentAlert.id); if (item) recommendations.dismiss(item.id); drowsiness.dismissEvent(currentAlert.id); setCurrentAlert(null); }}>Dismiss</button><button className="secondary-button" onClick={() => { const item = recommendations.notifications.find((notification) => notification.sourceEventId === currentAlert.id); if (item) recommendations.reportFeedback(item.id, "not-sleepy"); drowsiness.reportIncorrect(currentAlert.id); study.recordIncorrectAlert(); setCurrentAlert(null); }}>Report incorrect alert</button></div></aside>}
         {drowsiness.events.length > 0 && <div><h3>Temporary prolonged-closure events</h3><ul>{drowsiness.events.map((event) => <li key={event.id}>{new Date(event.timestamp).toLocaleTimeString()} · validated closure at least {displayTime(event.closureDurationMs)} · left/right EAR means {event.leftEarMean?.toFixed(3) ?? "—"}/{event.rightEarMean?.toFixed(3) ?? "—"} · {event.repeated ? "repeated event" : "single event"}{event.alertDismissed ? " · feedback recorded" : ""}</li>)}</ul></div>}
       </>}
     </section>}
@@ -284,6 +291,7 @@ export default function CameraEmotion() {
       </dl></article>
       <article className="content-card"><h2>Monitoring quality</h2><p>{monitoring.qualityStatus}</p><p>Face absence, reading, or looking away is not labeled as distraction.</p><p>Landmark readiness: {monitoring.landmarkModelStatus}.</p></article>
     </section>}
+    {study.snapshot.record && ["COMPLETED", "CANCELLED"].includes(phase) && <section className="content-card session-summary" aria-labelledby="session-summary-title"><h2 id="session-summary-title">Session summary</h2><p>{study.snapshot.record.session_title} · {study.snapshot.record.status}</p><dl className="monitoring-stats"><div><dt>Active focus</dt><dd>{displayTime(study.snapshot.record.active_focus_seconds * 1000)}</dd></div><div><dt>Break time</dt><dd>{displayTime(study.snapshot.record.break_seconds * 1000)}</dd></div><div><dt>Paused time</dt><dd>{displayTime(study.snapshot.record.paused_seconds * 1000)}</dd></div><div><dt>Completed focus cycles</dt><dd>{study.snapshot.record.completed_focus_cycles}</dd></div><div><dt>Monitoring coverage</dt><dd>{!study.snapshot.record.camera_enabled ? "Not monitored" : `${study.snapshot.summary?.monitoringCoveragePercent?.toFixed(1) ?? "0.0"}%`}</dd></div></dl><p><Link to="/sessions">View temporary session history</Link> · <Link to="/dashboard">Dashboard</Link></p><p>These time totals describe recorded timer activity; they are not a focus or learning score.</p></section>}
     {!active && session.status === "idle" && <p className="privacy-note">The camera is off. Start a session first; camera monitoring still requires separate consent.</p>}
     <SessionSummary summary={summary} cameraUsed={cameraWasUsed} />
     <p className="privacy-note">Expression estimates can be inaccurate and do not reveal a person's internal emotional state or mental health. No facial data is saved or sent to the server. Signed in as {user}.</p>

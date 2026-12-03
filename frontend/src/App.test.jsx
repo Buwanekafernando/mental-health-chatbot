@@ -39,7 +39,7 @@ describe('FocusMind application routes', () => {
     expect(screen.getByRole('navigation', { name: 'Main navigation' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Focus Workspace' })).toHaveAttribute('href', '/focus');
     expect(screen.getByRole('heading', { name: /welcome, student@example.com/i })).toBeInTheDocument();
-    expect(screen.getByText(/session summaries will appear/i)).toBeInTheDocument();
+    expect(screen.getByText(/study time today/i)).toBeInTheDocument();
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 

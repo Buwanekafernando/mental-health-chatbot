@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import CameraEmotion from './CameraEmotion';
 import { AuthProvider } from '../context/AuthContext';
 import api from '../services/api';
+import { NotificationProvider } from '../context/NotificationContext';
+import { StudySessionProvider } from '../context/StudySessionContext';
+import { MemoryRouter } from 'react-router-dom';
 
 const { loadDetector, loadExpressions, loadLandmarks, detectAllFaces } = vi.hoisted(() => ({
   loadDetector: vi.fn().mockResolvedValue(undefined),
@@ -21,7 +24,7 @@ vi.mock('face-api.js', () => ({
   detectAllFaces,
 }));
 
-const renderFocus = () => render(<AuthProvider><CameraEmotion /></AuthProvider>);
+const renderFocus = () => render(<MemoryRouter><AuthProvider><NotificationProvider><StudySessionProvider><CameraEmotion /></StudySessionProvider></NotificationProvider></AuthProvider></MemoryRouter>);
 
 describe('Focus workspace monitoring privacy lifecycle', () => {
   afterEach(() => {
@@ -84,6 +87,7 @@ describe('Focus workspace monitoring privacy lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pause Session' }));
     await waitFor(() => expect(stop).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole('button', { name: 'Resume Session' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole('button', { name: 'End Session' }));
     await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
@@ -105,10 +109,12 @@ describe('Focus workspace monitoring privacy lifecycle', () => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
     await waitFor(() => expect(stop).toHaveBeenCalledOnce());
-    expect(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i })).not.toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: /i consent to enable camera monitoring/i })).not.toBeInTheDocument();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
     expect(getUserMedia).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume Session' }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('checkbox', { name: /i consent to enable camera monitoring/i }));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
     window.dispatchEvent(new Event('auth:logout'));

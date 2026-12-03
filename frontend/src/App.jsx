@@ -4,6 +4,7 @@ import Login from "./pages/Login";
 import ProtectedRoute from "./components/ProtectedRoute";
 import AppShell from "./components/AppShell";
 import { NotificationProvider } from "./context/NotificationContext";
+import { StudySessionProvider } from "./context/StudySessionContext";
 import WellbeingCenter from "./pages/WellbeingCenter";
 import {
   Dashboard,
@@ -23,7 +24,7 @@ function App() {
         <div className="App">
           <Routes>
             <Route path="/login" element={<Login />} />
-            <Route element={<ProtectedRoute><NotificationProvider><AppShell /></NotificationProvider></ProtectedRoute>}>
+            <Route element={<ProtectedRoute><NotificationProvider><StudySessionProvider><AppShell /></StudySessionProvider></NotificationProvider></ProtectedRoute>}>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/focus" element={<FocusWorkspace />} />
               <Route path="/tasks" element={<TaskManager />} />

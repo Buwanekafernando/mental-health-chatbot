@@ -8,6 +8,10 @@ const fallback = {
   pauseSession: noop, resumeSession: noop, finishSession: noop, updateMonitoring: noop,
   updatePreferences: noop, markRead: noop, markAllRead: noop, dismiss: noop, snooze: noop,
   reportFeedback: noop, reportAudio: noop, clearHistory: noop, reset: noop, clearToast: noop,
+  audioEnabled: false, audioStatus: "not-enabled", audioPlayedCount: 0,
+  enableAudio: async () => false, disableAudio: noop, playDrowsinessAudio: async () => false,
+  playTimerAudio: async () => false, playTestSound: async () => false,
+  setAudioVolume: noop, stopDrowsinessAudio: noop,
 };
 
 export default createContext(fallback);

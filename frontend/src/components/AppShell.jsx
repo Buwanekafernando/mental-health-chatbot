@@ -3,15 +3,15 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import AuthContext from "../context/AuthContext";
 import { APP_NAME, NAV_ITEMS } from "../config/appConfig";
 import NotificationCenter, { NotificationToast } from "./NotificationCenter";
-import useNotifications from "../hooks/useNotifications";
+import useStudySession from "../hooks/useStudySession";
 
 const AppShell = () => {
     const { user, logout } = useContext(AuthContext);
-    const notifications = useNotifications();
+    const studySession = useStudySession();
     const navigate = useNavigate();
 
     const handleLogout = () => {
-        notifications.reset();
+        studySession.reset();
         logout();
         navigate("/login", { replace: true });
     };

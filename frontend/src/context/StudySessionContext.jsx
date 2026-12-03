@@ -1,0 +1,78 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StudySessionController, SESSION_HISTORY_LIMIT, localDateKey } from "../services/sessionController";
+import useNotifications from "../hooks/useNotifications";
+import StudySessionContext from "./studySessionStateContext";
+
+const terminal = (phase) => ["COMPLETED", "CANCELLED"].includes(phase);
+
+export function StudySessionProvider({ children }) {
+  const controller = useMemo(() => new StudySessionController(), []);
+  const notifications = useNotifications();
+  const [snapshot, setSnapshot] = useState(() => controller.snapshot());
+  const [history, setHistory] = useState([]);
+  const [dailyGoalMinutes, setDailyGoalMinutesState] = useState(null);
+  const [today, setToday] = useState(() => localDateKey(Date.now()));
+  const goalEvents = useRef(new Set());
+  const lastPhase = useRef("READY");
+
+  const publish = useCallback(() => {
+    const next = controller.snapshot();
+    setSnapshot(next);
+    const previous = lastPhase.current;
+    lastPhase.current = next.phase;
+    for (const event of controller.drainEvents()) {
+      if (event.type === "SESSION_STARTED") notifications.startSession(event.sessionId, event.timestamp);
+      else if (event.type === "SESSION_PAUSED") notifications.pauseSession(event.timestamp);
+      else if (event.type === "SESSION_RESUMED" || event.type === "FOCUS_INTERVAL_STARTED") notifications.resumeSession(event.timestamp);
+      else if (event.type === "BREAK_STARTED" || event.type === "FOCUS_INTERVAL_COMPLETED") notifications.pauseSession(event.timestamp);
+      else if (event.type === "FOCUS_INTERVAL_COMPLETED" || event.type === "BREAK_COMPLETED" || event.type === "STUDY_GOAL_REACHED") {
+        notifications.ingest(event);
+        if (["FOCUS_INTERVAL_COMPLETED", "BREAK_COMPLETED"].includes(event.type) && next.config?.completionSound) void notifications.playTimerAudio(event.id);
+      } else if (event.type === "SESSION_COMPLETED" || event.type === "SESSION_CANCELLED") notifications.finishSession(event.metadata.status, event.timestamp);
+      else if (event.type === "BREAK_SKIPPED") notifications.pauseSession(event.timestamp);
+    }
+    if (!terminal(previous) && terminal(next.phase) && next.record) {
+      setHistory((items) => [next.record, ...items.filter((item) => item.session_id !== next.record.session_id)].slice(0, SESSION_HISTORY_LIMIT));
+    }
+    if (["FOCUS_PAUSED", "BREAK_PAUSED"].includes(next.phase) && !["FOCUS_PAUSED", "BREAK_PAUSED"].includes(previous)) notifications.pauseSession(Date.now());
+    return next;
+  }, [controller, notifications]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => { controller.tick(); publish(); setToday(localDateKey(Date.now())); }, 250);
+    const onVisibility = () => { if (document.visibilityState === "hidden" && ["FOCUS_ACTIVE", "BREAK_ACTIVE"].includes(controller.phase)) { controller.pause(); publish(); } };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
+  }, [controller, publish]);
+
+  const call = useCallback((method, ...args) => { const result = controller[method](...args); publish(); return result; }, [controller, publish]);
+  const configure = useCallback((config) => call("configure", config), [call]);
+  const start = useCallback((config) => call("start", config), [call]);
+  const pause = useCallback(() => call("pause"), [call]);
+  const resume = useCallback(() => call("resume"), [call]);
+  const takeBreak = useCallback(() => call("takeBreak"), [call]);
+  const skipBreak = useCallback(() => call("skipBreak"), [call]);
+  const continueNext = useCallback(() => call("continueNext"), [call]);
+  const endEarly = useCallback(() => call("endEarly"), [call]);
+  const cancel = useCallback(() => call("cancel"), [call]);
+  const reset = useCallback(() => { controller.reset(); goalEvents.current.clear(); setSnapshot(controller.snapshot()); setHistory([]); setDailyGoalMinutesState(null); lastPhase.current = "READY"; notifications.reset(); }, [controller, notifications]);
+  const clearHistory = useCallback(() => setHistory([]), []);
+  const setDailyGoal = useCallback((minutes) => { const value = Number(minutes); setDailyGoalMinutesState(Number.isFinite(value) && value > 0 ? value : null); }, []);
+  const recordMonitoringObservation = useCallback((...args) => controller.recordMonitoringObservation(...args), [controller]);
+  const recordExpressionObservation = useCallback((...args) => { const result = controller.recordExpressionObservation(...args); if (result) publish(); return result; }, [controller, publish]);
+  const recordDrowsinessEvent = useCallback(() => controller.recordDrowsinessEvent(), [controller]);
+  const recordIncorrectAlert = useCallback(() => controller.recordIncorrectAlert(), [controller]);
+
+  const dailyGoalProgressSeconds = history.reduce((sum, record) => sum + (record.daily_active_seconds?.[today] ?? 0), 0)
+    + (snapshot.record && !terminal(snapshot.phase) ? (snapshot.record.daily_active_seconds?.[today] ?? 0) : 0);
+  useEffect(() => {
+    if (!dailyGoalMinutes || dailyGoalProgressSeconds < dailyGoalMinutes * 60) return;
+    const key = `${today}:${dailyGoalMinutes}`;
+    if (goalEvents.current.has(key)) return;
+    goalEvents.current.add(key);
+    notifications.ingest({ id: `goal-${key}`, type: "STUDY_GOAL_REACHED", source: "study-session", sessionId: snapshot.record?.session_id, timestamp: Date.now(), severity: "info", metadata: { durationMs: dailyGoalProgressSeconds * 1000 } });
+  }, [dailyGoalMinutes, dailyGoalProgressSeconds, notifications, snapshot.record?.session_id, today]);
+
+  const value = useMemo(() => ({ snapshot, history, dailyGoalMinutes, dailyGoalProgressSeconds, configure, start, pause, resume, takeBreak, skipBreak, continueNext, endEarly, cancel, clearHistory, setDailyGoal, reset, recordMonitoringObservation, recordExpressionObservation, recordDrowsinessEvent, recordIncorrectAlert }), [snapshot, history, dailyGoalMinutes, dailyGoalProgressSeconds, configure, start, pause, resume, takeBreak, skipBreak, continueNext, endEarly, cancel, clearHistory, setDailyGoal, reset, recordMonitoringObservation, recordExpressionObservation, recordDrowsinessEvent, recordIncorrectAlert]);
+  return <StudySessionContext.Provider value={value}>{children}</StudySessionContext.Provider>;
+}

@@ -9,7 +9,7 @@ export class AudioAlertService {
     this.enabled = false;
     this.volume = settings.alarmVolume;
     this.lastPlayedAt = -Infinity;
-    this.playing = new Set();
+    this.playing = new Map();
     this.playedEvents = new Set();
   }
 
@@ -28,10 +28,10 @@ export class AudioAlertService {
     return true;
   }
 
-  async play(eventId = null, { force = false } = {}) {
+  async play(eventId = null, { force = false, ignoreCooldown = false, kind = "drowsiness" } = {}) {
     if (!this.enabled || !this.context || this.context.state !== "running") return false;
     if (!force && eventId && this.playedEvents.has(eventId)) return false;
-    if (!force && this.now() - this.lastPlayedAt < this.settings.audibleAlertCooldownMs) return false;
+    if (!force && !ignoreCooldown && kind === "drowsiness" && this.now() - this.lastPlayedAt < this.settings.audibleAlertCooldownMs) return false;
     if (this.playing.size) return false;
     const oscillator = this.context.createOscillator();
     const gain = this.context.createGain();
@@ -43,11 +43,11 @@ export class AudioAlertService {
     gain.gain.exponentialRampToValueAtTime(0.0001, started + durationSeconds);
     oscillator.connect(gain);
     gain.connect(this.context.destination);
-    this.playing.add(oscillator);
+    this.playing.set(oscillator, kind);
     oscillator.addEventListener("ended", () => this.playing.delete(oscillator), { once: true });
     oscillator.start(started);
     oscillator.stop(started + durationSeconds);
-    this.lastPlayedAt = this.now();
+    if (kind === "drowsiness") this.lastPlayedAt = this.now();
     if (eventId) {
       this.playedEvents.add(eventId);
       if (this.playedEvents.size > 100) this.playedEvents.delete(this.playedEvents.values().next().value);
@@ -55,17 +55,22 @@ export class AudioAlertService {
     return true;
   }
 
-  stop() {
-    for (const oscillator of this.playing) {
+  async playTimer(eventId) { return this.play(eventId, { ignoreCooldown: true, kind: "timer" }); }
+
+  stop(kind = null) {
+    for (const [oscillator, playingKind] of this.playing) {
+      if (kind && kind !== playingKind) continue;
       try { oscillator.stop(); } catch { /* It may have already ended. */ }
+      this.playing.delete(oscillator);
     }
-    this.playing.clear();
   }
 
   disable() {
     this.enabled = false;
     this.stop();
   }
+
+  stopDrowsiness() { this.stop("drowsiness"); }
 
   async close() {
     this.disable();
